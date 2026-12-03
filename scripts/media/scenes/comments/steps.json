@@ -1,0 +1,19 @@
+[
+  {"op": "assume_visible"},
+  {"op": "main_js", "body": "return await __m.find('.ProseMirror h1', 'Retrieval spec')"},
+  {"op": "main_js", "body": "return await __m.find('[data-testid=\"chat-input\"]')"},
+  {"op": "sleep", "ms": 1500},
+  {"op": "main_js", "body": "return await __m.expand('specs')"},
+  {"op": "sleep", "ms": 1500},
+  {"op": "main_js", "body": "return await __m.count('[data-comment-card]', 1)"},
+  {"op": "sleep", "ms": 800},
+  {"op": "main_js", "body": "return await __m.click('[data-comment-card]', 'Where does 800')"},
+  {"op": "sleep", "ms": 1200},
+  {"op": "main_js", "body": "return await __m.top()"},
+  {"op": "main_js", "body": "return await __m.blur()"},
+  {"op": "sleep", "ms": 1500},
+  {"op": "main_js", "body": "return await __m.report()"},
+  {"op": "note", "text": "shot", "name": "comments"},
+  {"op": "sleep", "ms": 500},
+  {"op": "note", "text": "end"}
+]

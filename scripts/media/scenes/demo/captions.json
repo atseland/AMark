@@ -1,0 +1,13 @@
+{
+  "ask": "Ask the agent to tighten a section and cite a source",
+  "edits": "Its edits are tagged in the text, with the reason in the margin",
+  "words": "A larger rewrite also says what changed, in words",
+  "outside": "A change written outside AMark arrives, marked “Not approved”",
+  "decide": "Accept one change, reject another, each with Undo",
+  "open": "Opening a new site waits for your approval",
+  "click": "A click is asked about under the page, with its target outlined",
+  "cite": "The agent captures the page and adds a footnote with an exact quote",
+  "sources": "Sources: the quote is checked against the captured copy",
+  "toast": "With the pane open, Undo has its own row under the page",
+  "overview": "See what changed and who changed it, then decide"
+}

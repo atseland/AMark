@@ -1,0 +1,16 @@
+{
+  "turns": [
+    [
+      {"pause": 0.3},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "Agents should try to keep context small.", "new_string": "Agents MUST load at most 40k tokens of specs.", "reason": "“Try to keep small” can't be checked. A limit can."}}},
+      {"pause": 0.4},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "100 overlap.", "new_string": "100 overlap, counted with the active model's tokenizer.", "reason": "Token counts differ between tokenizers."}}},
+      {"pause": 0.4},
+      {"mcp": {"tool": "browser_open", "input": {"url": "$PAGES/suite.html"}}},
+      {"pause": 0.6},
+      {"mcp": {"tool": "browser_snapshot", "input": {}}, "save": {"button": "button \"Export results\"[^\\n]*?\\[ref=([^\\]]+)\\]"}},
+      {"say": "The table has the pass rates. Exporting them takes a click, so it waits for you."},
+      {"mcp": {"tool": "browser_click", "input": {"ref": "$button"}}}
+    ]
+  ]
+}

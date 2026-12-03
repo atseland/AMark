@@ -1,0 +1,20 @@
+{
+  "turns": [
+    [
+      {"pause": 0.3},
+      {"mcp": {"tool": "read_document", "input": {"path": "specs/retrieval.md"}}},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "Agents should try to keep context small.", "new_string": "Agents MUST load at most 40k tokens of specs.", "reason": "“Try to keep small” can't be checked. A limit can."}}},
+      {"pause": 0.6},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "Agents should read the spec index first, load only the specs that match the task, and should not load specs for other areas.", "new_string": "Agents MUST read the spec index first, load only the specs that match the task, and MUST NOT load specs for other areas.", "reason": "A loading rule has to be one an agent cannot skip."}}},
+      {"pause": 0.6},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "100 overlap.", "new_string": "100 overlap, counted with the active model's tokenizer.", "reason": "Token counts differ between tokenizers."}}},
+      {"pause": 0.6},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "Who approves changes to this file?", "new_string": "Who approves changes to this file: the owner, or any reviewer?", "reason": "The question needs the options to be answered."}}},
+      {"say": "Four edits, each with its reason."}
+    ],
+    [
+      {"pause": 0.5},
+      {"say": "In `evals.md`, runs that loaded specs for other areas passed less often."}
+    ]
+  ]
+}

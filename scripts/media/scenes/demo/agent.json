@@ -1,0 +1,30 @@
+{
+  "turns": [
+    [
+      { "pause": 0.3 },
+      { "say": "I'll tighten the requirements first." },
+      { "mcp": { "tool": "read_document", "input": { "path": "specs/retrieval.md" } } },
+      { "pause": 0.4 },
+      { "mcp": { "tool": "edit_document", "input": { "path": "specs/retrieval.md", "old_string": "800 tokens with 100 overlap.", "new_string": "800 tokens with 100 overlap, counted with the active model's tokenizer.", "reason": "Token counts differ between tokenizers." } } },
+      { "pause": 0.5 },
+      { "mcp": { "tool": "edit_document", "input": { "path": "specs/retrieval.md", "old_string": "Agents should try to keep context small.", "new_string": "Agents MUST load at most 40k tokens of specs.", "reason": "“Try to keep small” can't be checked. A limit can." } } },
+      { "pause": 0.5 },
+      { "mcp": { "tool": "edit_document", "input": { "path": "specs/retrieval.md", "old_string": "Agents should read the spec index first, load only the specs that match the task, and should not load specs for other areas.", "new_string": "Agents MUST read the spec index first, load only the specs that match the task, and MUST NOT load specs for other areas.", "reason": "A loading rule has to be one an agent cannot skip." } } },
+      { "say": "Three edits, each with its reason." },
+      { "wait": "decided" },
+      { "say": "The handbook has the precedence rule." },
+      { "mcp": { "tool": "browser_open", "input": { "url": "$PAGES/handbook.html" } } },
+      { "pause": 0.8 },
+      { "mcp": { "tool": "browser_snapshot", "input": {} }, "save": { "button": "button \"Show conflict rule\"[^\\n]*?\\[ref=([^\\]]+)\\]" } },
+      { "say": "The rule is folded away. Opening it takes a click." },
+      { "mcp": { "tool": "browser_click", "input": { "ref": "$button" } } },
+      { "pause": 0.9 },
+      { "mcp": { "tool": "capture_source", "input": {} }, "save": { "source": "(src_[0-9a-f]{16})" } },
+      { "pause": 0.5 },
+      { "mcp": { "tool": "edit_document", "input": { "path": "specs/retrieval.md", "old_string": "the newer one wins.", "new_string": "the more specific path wins.", "reason": "The handbook says so; cited here." } } },
+      { "pause": 0.4 },
+      { "mcp": { "tool": "add_citation", "input": { "path": "specs/retrieval.md", "source_id": "$source", "quote": "When two specs disagree, the more specific path wins.", "after_text": "the more specific path wins.", "reason": "The handbook says so." } } },
+      { "say": "Cited: the footnote quotes the handbook." }
+    ]
+  ]
+}

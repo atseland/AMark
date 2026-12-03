@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering handbook: Spec precedence</title>
+<style>
+  body { font: 14px/1.5 -apple-system, system-ui, sans-serif; color: #1c1c1c; background: #fff; margin: 20px 28px; }
+  .site { font: 12px ui-monospace, Menlo, monospace; color: #666; }
+  h1 { font-size: 20px; margin: 22px 0 14px; }
+  button { font: 600 14px -apple-system, system-ui, sans-serif; color: #fff; background: #1f2352; border: 0; border-radius: 6px; padding: 10px 16px; }
+</style>
+<p class="site">Acme handbook · a made-up page for a demo</p>
+<h1>Spec precedence</h1>
+<p>Specs live next to the code they govern. Agents load the root spec first, then the spec for the directory they work in.</p>
+<p><button type="button" id="more">Show conflict rule</button></p>
+<div id="rule" hidden>
+  <p>When two specs disagree, the more specific path wins.</p>
+  <p>If the conflict is between two files at the same depth, the agent stops and asks the owner.</p>
+</div>
+<script>
+  document.getElementById("more").addEventListener("click", (e) => {
+    document.getElementById("rule").hidden = false;
+    e.target.parentElement.remove();
+  });
+</script>
+</html>

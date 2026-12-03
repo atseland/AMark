@@ -2559,3 +2559,52 @@ Fable's final security check found one more blocker and two should-fixes, fixed 
 Known limit added (as on main): an agent's insertion at the cursor in Formatted shares one editor
 Undo step with your typing just before it.
 
+
+## README media for 0.2.0
+
+`docs/media/demo.gif`, `review.png`, `comments.png`, `consent.png` and `sources.png` recorded again
+from the real app on 0.2.0 (background mode, fresh profiles, made-up Acme content, scripted
+stand-in agent, 1440×900 light). This time the tooling is kept: `scripts/media/` (see its README);
+`python3 scripts/media/record.py` redoes all five. No application code changed.
+
+**Demo**: 42.2 s, 10 fps, 1200×794, 1.18 MB, 72 colours. A second full run of the scripts gave
+42.3 s and 1.22 MB: size moves a few percent with the frames taken.
+
+| s | Caption |
+|---|---|
+| 0.0–4.2 | Ask the agent to tighten a section and cite a source |
+| 4.2–8.0 | Its edits are tagged in the text, with the reason in the margin |
+| 8.0–10.8 | A larger rewrite also says what changed, in words |
+| 10.8–13.9 | A change written outside AMark arrives, marked “Not approved” |
+| 13.9–18.5 | Accept one change, reject another, each with Undo |
+| 18.5–22.9 | Opening a new site waits for your approval |
+| 22.9–25.7 | A click is asked about under the page, with its target outlined |
+| 25.7–31.0 | The agent captures the page and adds a footnote with an exact quote |
+| 31.0–35.5 | Sources: the quote is checked against the captured copy |
+| 35.5–38.7 | With the pane open, Undo has its own row under the page |
+| 38.7–42.2 | See what changed and who changed it, then decide |
+
+`review.png` has the selected change as one box over three lines, its “In words”, a question and
+answer, and the Undo of an accepted change.
+
+**Seen while recording, not fixed**:
+
+1. Whether a card says “In words” depends on the next list item. A rewritten bullet's card says
+   nothing while the bullet below also has a pending change; accept that one and the same card lists
+   six word-by-word replacements (probably the two-line block counts as one whole piece, see
+   `refineBlock` in `features/review/diff.ts`).
+2. While the agent edits one list item, the highlight and tag on another item of that list drop
+   for a moment.
+3. “In words” on a footnote's card shows the raw `[^amark-…]` label and the link's Markdown.
+4. The known limit “comment threads of two sections folding at 1440×900” reproduces: a comment in a
+   Requirements list item, one in the Precedence paragraph and one at the very start of a list item
+   under a following “Open questions” heading (`- <!--amark: …-->Who approves…<!--amark-end-->`)
+   fold the first two into “Requirements · here and below, 2 threads”, though both fit at their
+   text. With the third comment inside a paragraph instead they stand apart, which is what
+   `scripts/media/variants/retrieval-comments.md` does.
+5. The known limit “a raw footnote label shown for a moment while a citation is inserted” is
+   visible in the demo for about 0.3 s. The frames are as recorded.
+6. Harness: in a background run `user_key` does not reach the Formatted editor (inputs and text
+   areas take it); the scripts type there with `document.execCommand("insertText")`.
+
+**Checks**: all five scenes run end to end; `pnpm typecheck`, `pnpm lint`, `pnpm test`.

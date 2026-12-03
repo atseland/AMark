@@ -1,0 +1,19 @@
+{
+  "turns": [
+    [
+      {"pause": 0.3},
+      {"mcp": {"tool": "browser_open", "input": {"url": "$PAGES/handbook.html"}}},
+      {"pause": 0.6},
+      {"mcp": {"tool": "browser_snapshot", "input": {}}, "save": {"button": "button \"Show conflict rule\"[^\\n]*?\\[ref=([^\\]]+)\\]"}},
+      {"mcp": {"tool": "browser_click", "input": {"ref": "$button"}}},
+      {"pause": 0.8},
+      {"mcp": {"tool": "capture_source", "input": {}}, "save": {"source": "(src_[0-9a-f]{16})"}},
+      {"mcp": {"tool": "edit_document", "input": {"path": "specs/retrieval.md", "old_string": "the newer one wins.", "new_string": "the more specific path wins.", "reason": "The handbook says so; cited here."}}},
+      {"pause": 0.5},
+      {"mcp": {"tool": "add_citation", "input": {"path": "specs/retrieval.md", "source_id": "$source", "quote": "When two specs disagree, the more specific path wins.", "after_text": "the more specific path wins.", "reason": "From the handbook."}}},
+      {"pause": 0.8},
+      {"mcp": {"tool": "add_citation", "input": {"path": "specs/retrieval.md", "source_id": "$source", "quote": "Agents load the root spec first, then the spec for the directory they work in.", "after_text": "800 tokens with 100 overlap.", "reason": "From the handbook."}}},
+      {"say": "Cited both statements from the handbook."}
+    ]
+  ]
+}
