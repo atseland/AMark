@@ -78,15 +78,9 @@ the agent, so that no model or account was involved.
 
 ## Install
 
-1. Download the `.dmg` from the repository's [Releases](../../releases) page and drag AMark to
-   Applications. The release build is for Apple Silicon.
-2. The app is **not signed or notarised**, so macOS blocks the first launch. Either right-click the
-   app and choose **Open** (on macOS 15 and later: try to open it, then use **System Settings >
-   Privacy & Security > Open Anyway**), or remove the quarantine flag:
-
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/AMark.app
-   ```
+Download the `.dmg` from the repository's [Releases](../../releases) page and drag AMark to
+Applications. The release build is for Apple Silicon, signed with a Developer ID and notarised by
+Apple, so it opens like any other downloaded app.
 
 Requirements:
 - macOS 12 or later.
@@ -232,7 +226,7 @@ SQLite for local state. See [ARCHITECTURE.md](ARCHITECTURE.md).
 AMark is a working personal project, version 0.1.0. Current state is in
 [docs/STATUS.md](docs/STATUS.md), the milestone log in [docs/DEVLOG.md](docs/DEVLOG.md).
 
-- macOS only. Unsigned, no auto-update, no crash reporting.
+- macOS only (Apple Silicon builds). No auto-update, no crash reporting.
 - One window and one editor pane. English interface only. No drawing (whiteboard) blocks.
 - Browser panel: no developer tools; pages never get camera, microphone, location or notifications;
   the agent's page snapshot does not include frames from other sites; popups open as tabs without
