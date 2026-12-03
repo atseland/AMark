@@ -223,7 +223,7 @@ SQLite for local state. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status and limitations
 
-AMark is a working personal project, version 0.1.0. Current state is in
+AMark is a working personal project, version 0.1.1. Current state is in
 [docs/STATUS.md](docs/STATUS.md), the milestone log in [docs/DEVLOG.md](docs/DEVLOG.md).
 
 - macOS only (Apple Silicon builds). No auto-update, no crash reporting.
