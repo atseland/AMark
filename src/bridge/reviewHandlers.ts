@@ -149,7 +149,7 @@ const add_comment: Handler = async (args, ctx = NO_CTX) => {
     throw new Error(`anchor_text occurs ${f.count} times; pass occurrence (1-${f.count}) or a longer anchor_text so the comment lands on the right one.`);
   }
   ctx.throwIfCancelled();
-  const author = str(args, "author") ?? agentName();
+  const author = str(args, "author") ?? agentName(str(args, "_agent"));
   const entry = { author, time: nowIso(), body };
   if ((await gateWrite(d, "add_comment", { commentOk: true })) === "propose") return proposeText(d, addCommentRaw(text, f.from, f.to, entry).text, `Comment on “${anchor.slice(0, 60)}”: ${body.slice(0, 200)}`);
   addCommentToText(d.id, f.from, f.to, entry);
@@ -165,7 +165,7 @@ const reply_comment: Handler = async (args, ctx = NO_CTX) => {
   const body = str(args, "body");
   if (!id || !body) throw new Error("id and body are required (ids from list_comments).");
   ctx.throwIfCancelled();
-  const entry = { author: str(args, "author") ?? agentName(), time: nowIso(), body };
+  const entry = { author: str(args, "author") ?? agentName(str(args, "_agent")), time: nowIso(), body };
   if ((await gateWrite(d, "reply_comment", { commentOk: true })) === "propose") return proposeText(d, addReplyRaw(current(d.id).text, id, entry), `Reply to comment ${id}: ${body.slice(0, 200)}`);
   replyInText(d.id, id, entry);
   return `Replied to ${id} in ${d.path}.`;

@@ -1,0 +1,147 @@
+{
+  "title": "Start a draft",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Start a draft",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/draft.md",
+        "content": "draft\n"
+      },
+      "result": "Wrote $WS/draft.md.",
+      "isError": false
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "file": {
+          "path": "$WS/draft.md",
+          "name": "draft.md",
+          "outside": false,
+          "exists": false,
+          "more": 0
+        },
+        "turnScope": "changes to files in workspace"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/draft.md",
+        "content": "draft\n"
+      },
+      "status": "allowed"
+    },
+    {
+      "text": "Remove the draft and rename the notes",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-2",
+      "name": "Bash",
+      "input": {
+        "command": "rm -- $WS/draft.md"
+      },
+      "result": "",
+      "isError": false
+    },
+    {
+      "card": {
+        "warning": "Runs a command on your Mac with your account's rights: it can change or delete files and use the network.",
+        "risks": [
+          "Can delete or overwrite files (rm).",
+          "AMark asks every time because “rm” is not one of the read-only commands AMark can check (ls, pwd, wc, head, tail, file, stat and git status, log, diff, show, branch, rev-parse)."
+        ],
+        "folder": "$WS"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-2",
+      "name": "Bash",
+      "input": {
+        "command": "rm -- $WS/draft.md"
+      },
+      "status": "allowed"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-3",
+      "name": "Bash",
+      "input": {
+        "command": "mv -- $WS/notes.md $WS/kept.md"
+      },
+      "result": "",
+      "isError": false
+    },
+    {
+      "card": {
+        "warning": "Runs a command on your Mac with your account's rights: it can change or delete files and use the network.",
+        "risks": [
+          "Changes files or the repository (mv).",
+          "AMark asks every time because “mv” is not one of the read-only commands AMark can check (ls, pwd, wc, head, tail, file, stat and git status, log, diff, show, branch, rev-parse)."
+        ],
+        "folder": "$WS"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-3",
+      "name": "Bash",
+      "input": {
+        "command": "mv -- $WS/notes.md $WS/kept.md"
+      },
+      "status": "allowed"
+    },
+    {
+      "text": "Tidied.",
+      "kind": "text"
+    },
+    {
+      "text": "Remove them",
+      "kind": "user"
+    },
+    {
+      "status": "error",
+      "kind": "tool",
+      "toolUseId": "tool-4",
+      "name": "Bash",
+      "input": {
+        "command": "rm -- $WS/kept.md"
+      },
+      "result": "The user denied this action. Do not retry it; explain what you wanted to do or choose another way.",
+      "isError": true
+    },
+    {
+      "card": {
+        "warning": "Runs a command on your Mac with your account's rights: it can change or delete files and use the network.",
+        "risks": [
+          "Can delete or overwrite files (rm).",
+          "AMark asks every time because “rm” is not one of the read-only commands AMark can check (ls, pwd, wc, head, tail, file, stat and git status, log, diff, show, branch, rev-parse)."
+        ],
+        "folder": "$WS"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-4",
+      "name": "Bash",
+      "input": {
+        "command": "rm -- $WS/kept.md"
+      },
+      "status": "denied"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "kept.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

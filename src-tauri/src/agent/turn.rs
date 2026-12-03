@@ -49,6 +49,10 @@ impl Machine {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    /// The number of the last turn claimed.
+    pub fn turn(&self) -> u64 {
+        self.turn
+    }
     pub fn is_current(&self, generation: u64) -> bool {
         self.generation == generation
     }

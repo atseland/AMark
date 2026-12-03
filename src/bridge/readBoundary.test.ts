@@ -94,7 +94,7 @@ const refused = async (tool: string, args: Record<string, unknown>) => {
   const out = await dispatch({ tool, args });
   expect(out, `${tool} ${JSON.stringify(args)}`).toHaveProperty("error");
   const error = (out as { error: string }).error;
-  expect(error, tool).toMatch(/AMark's own private data/);
+  expect(error, tool).toMatch(/AMark's own private data .* or a folder where Claude Code, Codex or Gemini CLI keeps its sign-in and settings/);
   expect(JSON.stringify(out)).not.toContain("balance");
 };
 

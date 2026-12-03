@@ -113,7 +113,15 @@ const MIGRATIONS: &[Step] = &[
     ) STRICT;
     CREATE INDEX IF NOT EXISTS agent_reasons_doc ON agent_reasons (document_id, inserted_at);
     "#),
+    // 5: more than one agent (M8): which one a chat talks to, and who asks the user about AMark's
+    // tools in it. Every chat from before is Claude's.
+    Step::Rust(add_agent_provider),
 ];
+
+fn add_agent_provider(c: &Connection) -> rusqlite::Result<()> {
+    add_column_if_missing(c, "agent_sessions", "provider", "TEXT NOT NULL DEFAULT 'claude'")?;
+    add_column_if_missing(c, "agent_sessions", "consent_path", "TEXT NOT NULL DEFAULT 'permission_hook'")
+}
 
 fn adopt_feature_tables(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
@@ -376,6 +384,20 @@ mod tests {
         }
         c.pragma_update(None, "user_version", up_to as i64).unwrap();
         p
+    }
+
+    #[test]
+    fn chats_from_before_m8_are_claudes() {
+        let d = tempfile::tempdir().unwrap();
+        let p = old_db(d.path(), 2, true);
+        let c = Connection::open(&p).unwrap();
+        c.execute("INSERT INTO agent_sessions (id, title, cwd, created_at, updated_at) VALUES ('s1', 'Old chat', '/r', 't', 't')", []).unwrap();
+        drop(c);
+        let db = open(&p).unwrap();
+        let row = crate::agent::store::session_get(&db, "s1").unwrap().unwrap();
+        assert_eq!(row.title, "Old chat");
+        assert_eq!(row.provider, Some(crate::agent::provider::ProviderId::Claude));
+        assert_eq!(row.consent_path, crate::agent::provider::ConsentPath::PermissionHook);
     }
 
     #[test]

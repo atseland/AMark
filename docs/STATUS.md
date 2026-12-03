@@ -2,12 +2,13 @@
 
 ## Current state
 
-All planned milestones are done:
+Milestones M0–M8 are done:
 
 - **M0–M4**: the editor (Formatted and Source views over one document, in-file comments, versions, baseline review with provenance, outside-write merge, search, outline, export, images, Mermaid/KaTeX, front matter, git, the `amark` CLI and stdio MCP), the native browser panel (M1) and the agent chat with the in-app MCP server, consent cards and the UI bridge (M2).
 - **M5**: per-file agent edit policies (`.amark/policy.toml`: direct, audit, propose, comment) with git-based audit review, proposals approved only in the UI, a decision log, the outside-write banner, and `amark init` / `check` / `hook pre-tool` for Claude Code (M5a, M5b); the source trail: captured pages, a deterministic quote check, citation footnotes, a source viewer and re-checks (M5c).
 - **M6**: completion, hardening, a security audit with the threat model in `docs/SECURITY.md`, and review fixes.
 - **M7**: UI/UX (palette, reading settings, panel layout, consent cards, keyboard and menus, review and sources polish), followed by fix rounds after three re-audits and an independent review.
+- **M8 (more agents), done**: agents run behind a provider interface; each chat records its agent and consent path. Offered: Claude Code, Codex (`codex app-server`, tested with 0.172; runs read-only and asks AMark about every command) and, **experimental**, Gemini CLI (0.72, through a generic Agent Client Protocol client; sandboxed away from AMark's data and started with AMark's admin-tier policy). One consent rule for all three: a command in AMark's read-only tier and a web search run without a card, everything else asks; AMark's server asks about AMark's tools for Codex and Gemini. Every agent is closed off from AMark's private data and from the other agents' homes and sign-in files; `amark check` inside a sandbox reads only a per-chat copy of that project's approval records. Seventeen parity scenarios give the same transcripts for stub `claude`, `codex` and `gemini` (incl. a lost conversation and an oversized message, said in the same words for every agent). Real runs: Codex with the author's account; Gemini against a scripted model only. Reviewed by GPT-6.2 Astra; its nine findings are fixed ("Review fixes (M8) security" and "robustness" in `docs/DEVLOG.md`). Known differences: Gemini's model hears a declined call's reason one message later; a Gemini card ends after 9 minutes (others 12 hours); a Codex patch with one refused file is not applied at all.
 - Comments use `<!--amark: …-->` markers.
 
 Release build: `pnpm tauri build` gives `src-tauri/target/release/bundle/macos/AMark.app` (unsigned, contains `Contents/MacOS/amark-cli`) and `bundle/dmg/AMark_0.1.0_aarch64.dmg`.

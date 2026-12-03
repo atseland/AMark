@@ -1,25 +1,35 @@
-//! Agent chat: runs the user's `claude` CLI headless and turns its stream into chat items.
+//! Agent chat: runs the user's own agent (Claude Code) headless and turns its output into chat
+//! items.
 //!
-//! - `parser`: stream-json lines -> `Parsed` events
+//! - `provider`: the agents AMark can run, behind one interface (read its notes before adding one):
+//!   `provider::claude` (finding/checking the CLI, command line, MCP config, stream-json) and
+//!   `provider::child` (the process every provider runs)
+//! - `parser`: the `Parsed` events every provider reports, and Claude's stream-json lines -> them
 //! - `items`: display items + reducer (what the chat panel renders and what is persisted)
 //! - `manager`: process lifecycle, interrupt, shutdown, approvals
+//! - `host`: what the agent code needs from the app (Tauri in the app, a stand-in in `parity`)
+//! - `briefing`: what every agent is told about AMark
 //! - `approvals`: decision logic of the `approve` permission prompt tool, standing permissions
 //! - `cards`: what an approval card says (facts, risk tier, scope in words)
 //! - `guard_check`: the agent edit policy applied to Claude's own file tools
 //! - `shell`: which command lines are read-only beyond doubt (the normal tier for `Bash`)
 //! - `message`: user message content (images, attached text), limits, automatic chat title
-//! - `process`: finding/checking the CLI, command line, MCP config, briefing
 //! - `store`: SQLite persistence (`agent_sessions`, `agent_messages`)
 //! - `turn`: the pure per-session turn / process-generation state machine
+//! - `parity` (tests): one scenario suite run against a stub of every provider
 
 pub mod approvals;
+pub mod briefing;
 pub mod cards;
 pub mod guard_check;
+pub mod host;
 pub mod items;
 pub mod manager;
 pub mod message;
+#[cfg(test)]
+mod parity;
 pub mod parser;
-pub mod process;
+pub mod provider;
 pub mod shell;
 pub mod store;
 pub mod turn;
@@ -28,6 +38,7 @@ use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use base64::Engine;
 use manager::AgentManager;
+use provider::{CliStatus, ModelChoice, ProviderId};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,9 +53,42 @@ pub struct SessionsList {
     pub statuses: HashMap<String, &'static str>,
 }
 
+/// An agent the app can run, as the window names it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    pub id: ProviderId,
+    pub name: &'static str,
+    pub product: &'static str,
+    pub install_url: &'static str,
+    pub login_command: &'static str,
+    pub models: Vec<ModelChoice>,
+}
+
 #[tauri::command]
-pub async fn agent_cli_status() -> process::CliStatus {
-    process::cli_status().await
+pub fn agent_providers(mgr: Manager<'_>) -> Vec<AgentInfo> {
+    mgr.providers
+        .iter()
+        .map(|p| {
+            let d = p.descriptor();
+            AgentInfo { id: p.id(), name: d.name, product: d.product, install_url: d.install_url, login_command: d.login_command, models: p.models() }
+        })
+        .collect()
+}
+
+/// The provider a command names; Claude when it names none.
+fn named(provider: Option<&str>) -> AppResult<ProviderId> {
+    match provider {
+        None => Ok(ProviderId::default()),
+        Some(p) => ProviderId::parse(p).ok_or_else(|| AppError::Invalid(format!("unknown agent: {p}"))),
+    }
+}
+
+#[tauri::command]
+pub async fn agent_cli_status(mgr: Manager<'_>, provider: Option<String>) -> AppResult<CliStatus> {
+    let id = named(provider.as_deref())?;
+    let agent = mgr.providers.get(id).ok_or_else(|| AppError::Invalid(format!("AMark cannot run {} yet", id.as_str())))?;
+    Ok(agent.status().await)
 }
 
 #[tauri::command]
@@ -53,23 +97,23 @@ pub async fn agent_sessions_list(db: State<'_, Db>, mgr: Manager<'_>) -> AppResu
 }
 
 #[tauri::command]
-pub async fn agent_session_create(app: AppHandle, mgr: Manager<'_>, cwd: Option<String>, model: Option<String>) -> AppResult<store::SessionRow> {
-    mgr.create_session(&app, cwd, model)
+pub async fn agent_session_create(app: AppHandle, mgr: Manager<'_>, cwd: Option<String>, model: Option<String>, provider: Option<String>) -> AppResult<store::SessionRow> {
+    mgr.create_session(&host::of(&app), named(provider.as_deref())?, cwd, model)
 }
 
 #[tauri::command]
 pub async fn agent_session_delete(app: AppHandle, mgr: Manager<'_>, session_id: String) -> AppResult<()> {
-    mgr.delete_session(&app, &session_id).await
+    mgr.delete_session(&host::of(&app), &session_id).await
 }
 
 #[tauri::command]
 pub async fn agent_items(app: AppHandle, mgr: Manager<'_>, session_id: String) -> AppResult<Vec<items::Item>> {
-    mgr.items(&app, &session_id)
+    mgr.items(&host::of(&app), &session_id)
 }
 
 #[tauri::command]
 pub async fn agent_session_rename(app: AppHandle, mgr: Manager<'_>, session_id: String, title: String) -> AppResult<()> {
-    mgr.rename_session(&app, &session_id, &title)
+    mgr.rename_session(&host::of(&app), &session_id, &title)
 }
 
 #[tauri::command]
@@ -89,13 +133,13 @@ pub async fn agent_send(
         return Err(AppError::Invalid("empty message".into()));
     }
     let mgr = Arc::clone(&mgr);
-    mgr.send(&app, &session_id, manager::Outgoing { text, images, attachments }, model).await
+    mgr.send(&host::of(&app), &session_id, manager::Outgoing { text, images, attachments }, model).await
 }
 
 #[tauri::command]
 pub async fn agent_retry(app: AppHandle, mgr: Manager<'_>, session_id: String, model: Option<String>) -> AppResult<()> {
     let mgr = Arc::clone(&mgr);
-    mgr.retry(&app, &session_id, model).await
+    mgr.retry(&host::of(&app), &session_id, model).await
 }
 
 /// An image of a chat message as a `data:` URL, for the transcript.
@@ -115,13 +159,13 @@ pub async fn agent_read_image_file(path: String) -> AppResult<message::ImageFile
 #[tauri::command]
 pub fn agent_interrupt(app: AppHandle, mgr: Manager<'_>, session_id: String) {
     let mgr = Arc::clone(&mgr);
-    mgr.interrupt(&app, &session_id);
+    mgr.interrupt(&host::of(&app), &session_id);
 }
 
 #[tauri::command]
 pub fn agent_approval_respond(app: AppHandle, mgr: Manager<'_>, approval_id: String, choice: String) -> AppResult<bool> {
     let c = approvals::Choice::parse(&choice).ok_or_else(|| AppError::Invalid(format!("bad choice: {choice}")))?;
-    Ok(mgr.answer_approval(&app, &approval_id, c))
+    Ok(mgr.answer_approval(&host::of(&app), &approval_id, c))
 }
 
 /// The standing permissions of a chat (listed in its header).
@@ -132,10 +176,10 @@ pub fn agent_permissions(mgr: Manager<'_>, session_id: String) -> Vec<approvals:
 
 #[tauri::command]
 pub fn agent_permission_revoke(app: AppHandle, mgr: Manager<'_>, session_id: String, permission_id: String) -> bool {
-    mgr.revoke_permission(&app, &session_id, &permission_id)
+    mgr.revoke_permission(&host::of(&app), &session_id, &permission_id)
 }
 
-/// SIGTERM / SIGINT (for example `kill`, or the dev server stopping) must not leave `claude` children behind.
+/// SIGTERM / SIGINT (for example `kill`, or the dev server stopping) must not leave agent children behind.
 pub fn quit_on_signals(app: AppHandle) {
     use tauri::Manager;
     use tokio::signal::unix::{signal, SignalKind};

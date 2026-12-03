@@ -2,14 +2,18 @@ import { create } from "zustand";
 import { agentEvents, agentIpc, errorMessage } from "../../lib/ipc";
 import { useFolder } from "../../stores/folder";
 import { useUi } from "../../stores/ui";
+import { activeAgent, CLAUDE } from "./agents";
 import { useComposer } from "./composerStore";
 import { appendDelta, upsertItem } from "./itemState";
 import { holdsQueue, pendingIn, reusableChat, trackPending, type PendingByChat, type Queue, type Queued } from "./queue";
-import type { ApprovalChoice, ChatItem, CliStatus, Permission, SessionRow, SessionStatus } from "./types";
+import type { AgentId, AgentInfo, ApprovalChoice, ChatItem, CliStatus, Permission, SessionRow, SessionStatus } from "./types";
 import { startWaiting } from "./waiting";
 
 interface ChatState {
   ready: boolean;
+  /** The agents the app can run. */
+  providers: readonly AgentInfo[];
+  /** The program of the shown chat's agent: found, signed in. */
   cli: CliStatus | null;
   /** A check of the CLI is running; `rechecked`: the user asked for the last one. */
   checking: boolean;
@@ -18,7 +22,7 @@ interface ChatState {
   activeId: string | null;
   items: Record<string, ChatItem[]>;
   statuses: Record<string, SessionStatus>;
-  /** Model picked for the active conversation ("default" | sonnet | opus | haiku). */
+  /** Model picked for the active conversation: "default" or one of its agent's. */
   model: string;
   /** Ids of the cards that wait for an answer, by chat. */
   pending: PendingByChat;
@@ -27,7 +31,8 @@ interface ChatState {
   queues: Record<string, Queue>;
   init: () => Promise<void>;
   checkCli: (asked?: boolean) => Promise<void>;
-  newChat: () => Promise<string | null>;
+  /** An empty chat of `agent` (default: the shown chat's). */
+  newChat: (agent?: AgentId) => Promise<string | null>;
   select: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   rename: (id: string, title: string) => Promise<void>;
@@ -108,12 +113,19 @@ function afterTurn(sid: string) {
   void s.sendQueued(sid);
 }
 
+/** The shown chat talks to another agent: what was known of the program was about the other one. */
+function agentChanged() {
+  useChat.setState({ cli: null, rechecked: false });
+  void useChat.getState().checkCli();
+}
+
 function sessionModel(row: SessionRow | undefined): string {
   return row?.model || "default";
 }
 
 export const useChat = create<ChatState>((set, get) => ({
   ready: false,
+  providers: [CLAUDE],
   cli: null,
   checking: false,
   rechecked: false,
@@ -127,6 +139,11 @@ export const useChat = create<ChatState>((set, get) => ({
   queues: {},
 
   init: async () => {
+    try {
+      set({ providers: await agentIpc.providers() });
+    } catch (e) {
+      useUi.getState().notify(`Could not list the agents: ${errorMessage(e)}`, "error");
+    }
     try {
       const { sessions, statuses } = await agentIpc.sessionsList();
       const activeId = get().activeId ?? sessions[0]?.id ?? null;
@@ -143,25 +160,42 @@ export const useChat = create<ChatState>((set, get) => ({
 
   checkCli: async (asked) => {
     set({ checking: true });
+    const agent = activeAgent(get()).id;
+    let cli: CliStatus;
     try {
-      set({ cli: await agentIpc.cliStatus() });
+      cli = await agentIpc.cliStatus(agent);
     } catch (e) {
-      set({ cli: { found: false, path: null, version: null, loggedIn: false, email: null, hint: errorMessage(e) } });
+      cli = { found: false, path: null, version: null, loggedIn: false, email: null, hint: errorMessage(e) };
     }
-    set({ checking: false, rechecked: Boolean(asked) });
+    if (agent !== "claude" && cli.found) {
+      // Asking another agent's program also learns the models it offers.
+      try {
+        set({ providers: await agentIpc.providers() });
+      } catch {
+        // The list there is stays.
+      }
+    }
+    // A chat of another agent was shown meanwhile: its own check answers.
+    if (activeAgent(get()).id !== agent) return;
+    set({ cli, checking: false, rechecked: Boolean(asked) });
   },
 
-  newChat: async () => {
+  newChat: async (agent) => {
     const folder = useFolder.getState().folder;
+    const current = activeAgent(get()).id;
+    const wanted = agent ?? current;
     // A chat nothing was said in is as good as a new one.
-    const empty = reusableChat(get().sessions, get().items, get().activeId, folder);
+    const empty = reusableChat(get().sessions, get().items, get().activeId, folder, wanted);
     if (empty) {
       if (empty !== get().activeId) await get().select(empty);
       return empty;
     }
     try {
-      const row = await agentIpc.sessionCreate(folder, get().model === "default" ? null : get().model);
+      // The picked model goes along only to a chat of the same agent.
+      const model = wanted !== current || get().model === "default" ? null : get().model;
+      const row = await agentIpc.sessionCreate(folder, model, wanted);
       set((s) => ({ sessions: [row, ...s.sessions], activeId: row.id, items: { ...s.items, [row.id]: [] }, model: sessionModel(row) }));
+      if (wanted !== current) agentChanged();
       return row.id;
     } catch (e) {
       useUi.getState().notify(`Could not start a chat: ${errorMessage(e)}`, "error");
@@ -171,7 +205,9 @@ export const useChat = create<ChatState>((set, get) => ({
 
   select: async (id) => {
     const row = get().sessions.find((s) => s.id === id);
+    const before = activeAgent(get()).id;
     set({ activeId: id, model: sessionModel(row) });
+    if (activeAgent(get()).id !== before) agentChanged();
     await loadItems(id);
   },
 
@@ -182,12 +218,14 @@ export const useChat = create<ChatState>((set, get) => ({
       useUi.getState().notify(`Could not delete the chat: ${errorMessage(e)}`, "error");
       return;
     }
+    const before = activeAgent(get()).id;
     const sessions = get().sessions.filter((s) => s.id !== id);
     const activeId = get().activeId === id ? (sessions[0]?.id ?? null) : get().activeId;
     set((s) => {
       const without = <T,>(map: Record<string, T>) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== id));
       return { sessions, items: without(s.items), pending: without(s.pending), permissions: without(s.permissions), queues: without(s.queues), activeId, model: sessionModel(sessions.find((x) => x.id === activeId)) };
     });
+    if (activeAgent(get()).id !== before) agentChanged();
     if (activeId && !get().items[activeId]) await loadItems(activeId);
   },
 

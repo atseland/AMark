@@ -1,4 +1,4 @@
-//! Finding the external tools AMark shells out to: `claude`, `pandoc`, `typst`, `git`.
+//! Finding the external tools AMark shells out to: `claude`, `gemini`, `pandoc`, `typst`, `git`.
 //!
 //! A GUI app started from Finder has a minimal `PATH` (`/usr/bin:/bin:...`), so a plain lookup
 //! misses everything the user installed. Order of the search for a tool:
@@ -22,7 +22,7 @@ use std::sync::{OnceLock, RwLock};
 use crate::sync::RwLockExt;
 use std::time::Duration;
 
-pub const KNOWN: [&str; 4] = ["claude", "pandoc", "typst", "git"];
+pub const KNOWN: [&str; 6] = ["claude", "codex", "gemini", "pandoc", "typst", "git"];
 pub const PREF_KEY: &str = "tool_paths";
 
 // ---- overrides from the preferences ----

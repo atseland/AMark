@@ -1,0 +1,75 @@
+{
+  "title": "Order it",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Order it",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "mcp__amark__browser_click",
+      "input": {
+        "ref": "a1-e1"
+      },
+      "result": "{\n  \"tab\": 1,\n  \"url\": \"https://shop.example\",\n  \"title\": \"\",\n  \"tree\": \"- button \\\"Place order\\\" [ref=a1-e1]\",\n  \"text\": \"Order page\",\n  \"omitted\": [],\n  \"restricted\": true,\n  \"note\": \"Entries marked restricted are about pages on sites the user has not let you read in this chat: only the site is shown. browser_snapshot or browser_screenshot on such a tab asks the user.\"\n}",
+      "isError": false
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "tab": {
+          "id": 1,
+          "title": "Order",
+          "url": "https://shop.example/order"
+        },
+        "element": {
+          "role": "button",
+          "name": "Place order",
+          "kind": "",
+          "state": "found"
+        },
+        "always": "click the button “Place order” in tab 1 while it shows https://shop.example"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-1",
+      "name": "mcp__amark__browser_click",
+      "input": {
+        "ref": "a1-e1"
+      },
+      "status": "allowed"
+    },
+    {
+      "text": "First done.",
+      "kind": "text"
+    },
+    {
+      "text": "And then?",
+      "kind": "user"
+    },
+    {
+      "text": "Second done.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [
+    "the agent is still working on the previous message"
+  ],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [
+    {
+      "tab": 1,
+      "op": {
+        "op": "click",
+        "ref": "a1-e1"
+      }
+    }
+  ],
+  "bridge": []
+}

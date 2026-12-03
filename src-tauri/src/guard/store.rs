@@ -41,6 +41,8 @@ pub struct ProposalCitation {
 
 pub struct Store {
     dir: PathBuf,
+    /// One agent process's read-only copy (see [`Store::for_check`]): nothing is recorded in it.
+    view: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -270,9 +272,206 @@ pub fn key_path(file: &Path) -> PathBuf {
     }
 }
 
+/// The kinds of records `amark check` and the mode lookup read, and nothing else of AMark's
+/// data: the approved text of protected files (`approvals`), the hashes of approved removals
+/// (`removals`) and the last readable policy files (`last-valid`).
+const CHECKED: [&str; 3] = ["approvals", "removals", "last-valid"];
+
+/// Set by AMark for an agent's process: the folder with that chat's own copy of the records a
+/// pre-commit `amark check` needs.
+///
+/// The shared store holds the approved text and the absolute paths of every protected file of
+/// every project AMark was ever used with, deleted and unmounted ones included. An agent's
+/// sandbox therefore gets none of it (review fixes M8, R3; before, three of its folders were
+/// readable to every program the agent started). Instead AMark copies, per chat, the records of
+/// files inside that chat's folder and its project into `policy/views/<name>` and keeps the copy
+/// up to date ([`Store::open_view`]); the sandbox may read that one folder and write nothing.
+/// `amark check` and the mode lookup read from it when this variable names it.
+pub const VIEW_ENV: &str = "AMARK_CHECK_STORE";
+
+/// Where the views are: inside AMark's data, so that only AMark can have made one (an agent's
+/// sandbox cannot write there, and the guard hook refuses writes into AMark's data).
+pub fn views_dir() -> PathBuf {
+    super::memory_dir().join("policy").join("views")
+}
+
+/// The name of a chat's view: hex digits, the same for every process of the chat.
+pub fn view_name(chat: &str) -> String {
+    sha256_hex(chat.as_bytes())[..32].to_owned()
+}
+
+static IGNORE_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app itself always reads the shared store, whatever environment it was started from.
+pub fn ignore_view_env() {
+    IGNORE_VIEW.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The view `named` (the value of [`VIEW_ENV`]) when it is one of AMark's: a real folder directly
+/// in `views`, named by hex digits. Anything else is not used, so pointing the variable at a
+/// folder of one's own gives a check nothing to read approvals from but the shared store.
+fn view_in(views: &Path, named: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let dir = PathBuf::from(named.filter(|v| !v.is_empty())?);
+    let name = dir.file_name()?.to_str()?;
+    let hex = (32..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit());
+    let ours = dir.is_absolute() && crate::fsutil::lexical_clean(&dir) == dir && canonical_path(dir.parent()?) == canonical_path(views);
+    (hex && ours && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())).then_some(dir)
+}
+
+fn view_from_env() -> Option<PathBuf> {
+    if IGNORE_VIEW.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    view_in(&views_dir(), std::env::var_os(VIEW_ENV))
+}
+
+/// The folders whose records a chat's view holds: the chat's folder and the project it is in
+/// (what an `amark check` run there looks at), each only when it is a folder the user chose:
+/// the home folder and what lies above it would be every record there is.
+pub fn view_roots(cwd: &Path, home: &Path) -> Vec<PathBuf> {
+    let home = canonical_path(home);
+    let cwd = canonical_path(cwd);
+    let mut roots = vec![cwd.clone()];
+    roots.extend(policy::find_root(&cwd).map(|(root, _)| root));
+    roots.retain(|r| r.is_absolute() && !home.starts_with(r));
+    roots.dedup();
+    roots
+}
+
+/// A view AMark keeps up to date in this process.
+struct View {
+    /// The store it is a copy of.
+    store: PathBuf,
+    dir: PathBuf,
+    roots: Vec<PathBuf>,
+}
+
+static VIEWS: std::sync::Mutex<Vec<View>> = std::sync::Mutex::new(Vec::new());
+
+fn live_views() -> std::sync::MutexGuard<'static, Vec<View>> {
+    VIEWS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The record in `bytes` when it is about a file inside one of `roots`.
+fn record_inside(bytes: &[u8], roots: &[PathBuf]) -> bool {
+    let path = serde_json::from_slice::<Value>(bytes).ok().and_then(|v| v.get("path").and_then(Value::as_str).map(PathBuf::from));
+    path.is_some_and(|p| roots.iter().any(|r| p.starts_with(r)))
+}
+
+/// Brings `dir/<kind>/<name>` in line with `store/<kind>/<name>`: copied when the record is
+/// about a file inside `roots`, else removed.
+fn copy_record(store: &Path, dir: &Path, roots: &[PathBuf], kind: &str, name: &std::ffi::OsStr) -> std::io::Result<()> {
+    let to = dir.join(kind).join(name);
+    match std::fs::read(store.join(kind).join(name)) {
+        Ok(bytes) if record_inside(&bytes, roots) => {
+            if std::fs::read(&to).ok().as_deref() != Some(bytes.as_slice()) {
+                write_private_atomic(&to, &bytes)?;
+            }
+            Ok(())
+        }
+        _ => match std::fs::remove_file(&to) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+fn json_files(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name()).filter(|n| Path::new(n).extension().is_some_and(|x| x == "json")).collect()
+}
+
+fn fill_view(store: &Path, dir: &Path, roots: &[PathBuf]) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    for kind in CHECKED {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join(kind))?;
+        let mut names = json_files(&store.join(kind));
+        names.extend(json_files(&dir.join(kind)));
+        names.sort();
+        names.dedup();
+        for name in names {
+            copy_record(store, dir, roots, kind, &name)?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn at(data_dir: &Path) -> Store {
-        Store { dir: data_dir.join("policy") }
+        Store { dir: data_dir.join("policy"), view: false }
+    }
+
+    /// The store a check reads: the view AMark made for the agent process this runs in
+    /// ([`VIEW_ENV`]), else the shared store.
+    pub fn for_check() -> Store {
+        match view_from_env() {
+            Some(dir) => Store { dir, view: true },
+            None => Store::default_store(),
+        }
+    }
+
+    /// Makes the view `name` of this store in `views`, or brings it up to date: the records of
+    /// files inside `roots` and no others. From then on every record this process writes to the
+    /// store reaches the view at once (an approval given in the window while the agent works),
+    /// and [`Store::refresh_view`] catches what another program wrote. Returns the folder.
+    pub fn open_view_in(&self, views: &Path, name: &str, roots: &[PathBuf]) -> std::io::Result<PathBuf> {
+        let dir = views.join(name);
+        let roots: Vec<PathBuf> = roots.iter().map(|r| canonical_path(r)).collect();
+        fill_view(&self.dir, &dir, &roots)?;
+        let mut all = live_views();
+        all.retain(|v| v.dir != dir);
+        all.push(View { store: self.dir.clone(), dir: dir.clone(), roots });
+        Ok(dir)
+    }
+
+    /// [`Store::open_view_in`] for a chat of the app.
+    pub fn open_view(chat: &str, roots: &[PathBuf]) -> std::io::Result<PathBuf> {
+        Store::default_store().open_view_in(&views_dir(), &view_name(chat), roots)
+    }
+
+    /// Brings a chat's view up to date with the store (before each message).
+    pub fn refresh_view(chat: &str) {
+        let dir = views_dir().join(view_name(chat));
+        let all = live_views();
+        if let Some(v) = all.iter().find(|v| v.dir == dir) {
+            let _ = fill_view(&v.store, &v.dir, &v.roots);
+        }
+    }
+
+    /// Removes a chat's view (the chat is deleted).
+    pub fn close_view(chat: &str) {
+        let dir = views_dir().join(view_name(chat));
+        live_views().retain(|v| v.dir != dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Removes every view this process does not keep: what an earlier run left behind.
+    /// `all`: also its own (the app quits).
+    pub fn sweep_views(all: bool) {
+        let mut kept = live_views();
+        if all {
+            kept.clear();
+        }
+        for entry in std::fs::read_dir(views_dir()).into_iter().flatten().flatten() {
+            if !kept.iter().any(|v| v.dir == entry.path()) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// A record of this store changed: the views of it follow.
+    fn mirror(&self, kind: &str, file: &Path) {
+        let Some(name) = file.file_name() else { return };
+        for v in live_views().iter().filter(|v| v.store == self.dir) {
+            let _ = copy_record(&v.store, &v.dir, &v.roots, kind, name);
+        }
+    }
+
+    /// Nothing is recorded in a view.
+    fn writable(&self) -> std::io::Result<()> {
+        match self.view {
+            true => Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "this is an agent's read-only copy of AMark's approval records")),
+            false => Ok(()),
+        }
     }
 
     pub fn default_store() -> Store {
@@ -281,7 +480,10 @@ impl Store {
 
     /// The store for what the guard records by itself (see `memory_dir`).
     pub fn memory() -> Store {
-        Store::at(&super::memory_dir())
+        match view_from_env() {
+            Some(dir) => Store { dir, view: true },
+            None => Store::at(&super::memory_dir()),
+        }
     }
 
     fn last_valid_file(&self, canon: &Path) -> PathBuf {
@@ -299,12 +501,16 @@ impl Store {
     /// Remembers a policy file that parsed. Writes only when it differs from what is remembered.
     pub fn remember_valid(&self, file: &Path, text: &str) -> std::io::Result<()> {
         // Any size (A9): a policy that applied must be there to fall back on when it breaks.
-        if self.last_valid(file).as_deref() == Some(text) {
+        // In an agent's view nothing is remembered: the app does that when it loads the policy.
+        if self.view || self.last_valid(file).as_deref() == Some(text) {
             return Ok(());
         }
         let canon = key_path(file);
         let v = serde_json::json!({"path": canon.to_string_lossy(), "sha256": sha256_hex(text.as_bytes()), "text": text});
-        write_private_atomic(&self.last_valid_file(&canon), v.to_string().as_bytes())
+        let to = self.last_valid_file(&canon);
+        write_private_atomic(&to, v.to_string().as_bytes())?;
+        self.mirror("last-valid", &to);
+        Ok(())
     }
 
     fn own_commit_file(&self, hash: &str) -> Option<PathBuf> {
@@ -388,9 +594,13 @@ impl Store {
     /// `shas` (what was approved, and what is committed): `amark check` then accepts its deletion.
     /// Call only for a user action.
     pub fn record_removal(&self, file: &Path, shas: &[String]) -> std::io::Result<()> {
+        self.writable()?;
         let canon = canonical_path(file);
         let v = serde_json::json!({"path": canon.to_string_lossy(), "sha256": shas, "recorded_at": now_iso()});
-        write_private_atomic(&self.removal_file(&canon), v.to_string().as_bytes())
+        let to = self.removal_file(&canon);
+        write_private_atomic(&to, v.to_string().as_bytes())?;
+        self.mirror("removals", &to);
+        Ok(())
     }
 
     /// Did the user confirm removing exactly this approved content from this path?
@@ -402,10 +612,14 @@ impl Store {
 
     /// Drops the approval record of a path (a file that moved away).
     pub fn forget_approval(&self, file: &Path) -> std::io::Result<()> {
-        match std::fs::remove_file(self.approval_file(&canonical_path(file))) {
+        self.writable()?;
+        let at = self.approval_file(&canonical_path(file));
+        let removed = match std::fs::remove_file(&at) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        };
+        self.mirror("approvals", &at);
+        removed
     }
 
     /// Proposals, decisions and queued proposals follow a moved file. Returns how many.
@@ -435,9 +649,12 @@ impl Store {
 
     /// Records `text` as the approved content of `file`. Call only for a user action or `amark init`.
     pub fn record_approval(&self, file: &Path, text: &str, source: &str) -> std::io::Result<Approval> {
+        self.writable()?;
         let canon = key_path(file);
         let a = Approval { path: canon.to_string_lossy().into_owned(), sha256: sha256_hex(text.as_bytes()), text: text.to_owned(), recorded_at: now_iso(), source: source.to_owned() };
-        write_private_atomic(&self.approval_file(&canon), serde_json::to_string(&a)?.as_bytes())?;
+        let to = self.approval_file(&canon);
+        write_private_atomic(&to, serde_json::to_string(&a)?.as_bytes())?;
+        self.mirror("approvals", &to);
         let _ = std::fs::remove_file(self.unapproved_file(&canon));
         Ok(a)
     }
@@ -1051,6 +1268,103 @@ mod tests {
         assert!(!p2.proposal().proposed_text.contains("EVIL"));
         let e = store.submit(&sub(&file, json!({"old_string": "EVIL INSTRUCTION", "new_string": "", "reason": "r"})), Dest::Proposals).unwrap_err();
         assert!(e.contains("not found") && e.contains("not approved"), "{e}");
+    }
+
+    /// Review fixes M8, R3: an agent's sandbox reads a copy with the records of its chat's
+    /// project and no others, never the shared store.
+    #[test]
+    fn a_chats_view_holds_the_records_of_its_project_and_no_others() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (mine, other, gone) = (root.join("mine"), root.join("other"), root.join("gone"));
+        for p in [&mine, &other, &gone] {
+            std::fs::create_dir_all(p.join(".amark")).unwrap();
+            std::fs::write(p.join(".amark/policy.toml"), "\"plan.md\" = \"propose\"\n").unwrap();
+            std::fs::write(p.join("plan.md"), "plan\n").unwrap();
+        }
+        let store = Store::at(&root.join("data"));
+        for p in [&mine, &other, &gone] {
+            store.record_approval(&p.join("plan.md"), &format!("approved text of {}\n", p.display()), "ui").unwrap();
+            store.record_removal(&p.join("old.md"), &["00".repeat(32)]).unwrap();
+            store.remember_valid(&p.join(".amark/policy.toml"), "\"plan.md\" = \"propose\"\n").unwrap();
+        }
+        // A project that is deleted since: its record is still in the shared store.
+        std::fs::remove_dir_all(&gone).unwrap();
+        let views = root.join("data/policy/views");
+        let name = view_name("chat-1");
+        let dir = store.open_view_in(&views, &name, std::slice::from_ref(&mine)).unwrap();
+        assert_eq!(dir, views.join(&name));
+        let all = |dir: &Path| -> String {
+            CHECKED.iter().flat_map(|k| json_files(&dir.join(k)).into_iter().map(move |n| dir.join(k).join(n))).map(|f| std::fs::read_to_string(f).unwrap()).collect()
+        };
+        let held = all(&dir);
+        assert!(held.contains(&format!("approved text of {}", mine.display())) && held.matches("\"path\"").count() == 3, "{held}");
+        for theirs in [&other, &gone] {
+            assert!(!held.contains(theirs.to_str().unwrap()), "a record of {theirs:?} is in the view of {mine:?}");
+        }
+        // A check run by the agent reads the view like a store, and finds what it needs.
+        let view = Store { dir: dir.clone(), view: true };
+        assert_eq!(view.approved(&mine.join("plan.md")).basis, "record");
+        assert!(view.removal_approved(&mine.join("old.md"), &"00".repeat(32)));
+        assert!(view.last_valid(&mine.join(".amark/policy.toml")).is_some());
+        assert_eq!(view.approved(&other.join("plan.md")).basis, "none");
+        // Nothing is recorded in it.
+        assert!(view.record_approval(&mine.join("plan.md"), "forged\n", "agent").is_err());
+        assert!(view.record_removal(&mine.join("plan.md"), &[]).is_err() && view.forget_approval(&mine.join("plan.md")).is_err());
+        view.remember_valid(&mine.join(".amark/policy.toml"), "\"x.md\" = \"propose\"\n").unwrap();
+        assert_eq!(view.approved(&mine.join("plan.md")).text.as_deref(), Some(format!("approved text of {}\n", mine.display()).as_str()));
+        assert!(view.last_valid(&mine.join(".amark/policy.toml")).unwrap().contains("plan.md"));
+        // What the user approves while the agent works is there at once; what leaves, leaves.
+        store.record_approval(&mine.join("plan.md"), "second\n", "ui").unwrap();
+        store.record_approval(&other.join("plan.md"), "theirs, second\n", "ui").unwrap();
+        assert_eq!(view.approved(&mine.join("plan.md")).text.as_deref(), Some("second\n"));
+        assert!(!all(&dir).contains("theirs"));
+        store.forget_approval(&mine.join("plan.md")).unwrap();
+        assert_eq!(view.approved(&mine.join("plan.md")).basis, "none");
+        // What another program wrote into the store arrives with a refresh; a record that was
+        // put into the view by hand goes.
+        let foreign = Store::at(&root.join("data"));
+        std::fs::write(dir.join("approvals/planted.json"), serde_json::json!({"path": other.join("plan.md"), "text": "x"}).to_string()).unwrap();
+        live_views().retain(|v| v.dir != dir);
+        foreign.record_approval(&mine.join("plan.md"), "third\n", "amark init").unwrap();
+        assert_eq!(view.approved(&mine.join("plan.md")).basis, "none", "not this process's view any more");
+        store.open_view_in(&views, &name, std::slice::from_ref(&mine)).unwrap();
+        assert_eq!(view.approved(&mine.join("plan.md")).text.as_deref(), Some("third\n"));
+        assert!(!dir.join("approvals/planted.json").exists());
+        live_views().retain(|v| v.dir != dir);
+    }
+
+    #[test]
+    fn only_a_view_amark_made_is_read_and_only_chosen_folders_are_copied() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let views = root.join("data/policy/views");
+        let name = view_name("chat");
+        std::fs::create_dir_all(views.join(&name)).unwrap();
+        std::fs::create_dir_all(root.join("forged").join(&name)).unwrap();
+        std::fs::create_dir_all(views.join("not-hex")).unwrap();
+        std::os::unix::fs::symlink(root.join("forged").join(&name), views.join("ab".repeat(16))).unwrap();
+        let of = |p: PathBuf| view_in(&views, Some(p.into_os_string()));
+        assert_eq!(of(views.join(&name)), Some(views.join(&name)));
+        for bad in [root.join("forged").join(&name), views.join("not-hex"), views.join("ab".repeat(16)), views.join("cd".repeat(16)), views.join(&name).join("..").join(&name), PathBuf::from(&name), views.clone()] {
+            assert_eq!(of(bad.clone()), None, "{bad:?}");
+        }
+        assert_eq!(view_in(&views, None), None);
+        assert_eq!(view_in(&views, Some("".into())), None);
+        assert!(name.len() == 32 && name != view_name("chat-2"));
+        // The chat's folder and its project; never the home folder or what is above it.
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join("repo/docs/deep")).unwrap();
+        std::fs::create_dir_all(home.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(home.join("loose")).unwrap();
+        assert_eq!(view_roots(&home.join("repo/docs/deep"), &home), [home.join("repo/docs/deep"), home.join("repo")]);
+        assert_eq!(view_roots(&home.join("repo"), &home), [home.join("repo")]);
+        assert_eq!(view_roots(&home.join("loose"), &home), [home.join("loose")]);
+        assert_eq!(view_roots(&home, &home), Vec::<PathBuf>::new());
+        assert_eq!(view_roots(&root, &home), Vec::<PathBuf>::new());
+        // A home folder that is itself a repository (dotfiles) does not make every record the chat's.
+        std::fs::create_dir_all(home.join(".git")).unwrap();
+        assert_eq!(view_roots(&home.join("loose"), &home), [home.join("loose")]);
     }
 
     #[test]

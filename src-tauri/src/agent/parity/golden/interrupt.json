@@ -1,0 +1,79 @@
+{
+  "title": "Take your time",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Take your time",
+      "kind": "user"
+    },
+    {
+      "text": "Working on it",
+      "kind": "text"
+    },
+    {
+      "status": "stopped",
+      "kind": "notice",
+      "text": "Stopped."
+    },
+    {
+      "text": "Order it",
+      "kind": "user"
+    },
+    {
+      "status": "error",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "mcp__amark__browser_click",
+      "input": {
+        "ref": "a1-e1"
+      },
+      "result": "The approval request was cancelled before the user answered, so the action was not allowed. Ask the user in the chat if you still need it.",
+      "isError": true
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "tab": {
+          "id": 1,
+          "title": "Order",
+          "url": "https://shop.example/order"
+        },
+        "element": {
+          "role": "button",
+          "name": "Place order",
+          "kind": "",
+          "state": "found"
+        },
+        "always": "click the button “Place order” in tab 1 while it shows https://shop.example"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-1",
+      "name": "mcp__amark__browser_click",
+      "input": {
+        "ref": "a1-e1"
+      },
+      "status": "cancelled"
+    },
+    {
+      "status": "stopped",
+      "kind": "notice",
+      "text": "Stopped."
+    },
+    {
+      "text": "Are you there?",
+      "kind": "user"
+    },
+    {
+      "text": "Still here.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

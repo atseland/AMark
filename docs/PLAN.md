@@ -583,3 +583,89 @@ for documents and browser, toolbar overflow / save status, dialog sizing).
 Phase B (parallel, on top of A): **U3 Agent consent and chat** · **U4 Review, proposals, versions,
 comments, sources** · **U5 Workspace shell, keyboard, menus, copy** · **U6 Browser**.
 Phase C: GPT-6.2 Astra code review + a Fable re-audit of the fixed findings; fixes; release build.
+
+## M8 More agents: Codex and Gemini (2026-12-03)
+
+Goal: the agent chat can run the user's own **Codex** (OpenAI) or **Gemini** (Google) as well as
+Claude Code. **The overriding requirement (the author's): the experience does not change with the
+agent.** Same chat, same items, same consent cards and wording, same tools, same edit attribution,
+same policy enforcement, same read boundary, same keyboard; the only visible differences are the
+agent's name, its models and how to log in.
+
+### Transports (decided)
+
+- **Claude**: as today (`claude -p --input-format stream-json …`, `--permission-prompt-tool
+  mcp__amark__approve`, `--settings` deny rules, `--mcp-config`).
+- **Codex**: `codex app-server` (JSON-RPC over stdio, newline-delimited, no `"jsonrpc"` field;
+  `initialize` + `initialized`; `thread/start` | `thread/resume`, `turn/start`, `turn/interrupt`;
+  notifications `item/started|completed`, `item/agentMessage/delta`, `item/reasoning/*`,
+  `turn/started|completed`, `thread/tokenUsage/updated`; server requests
+  `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`,
+  `item/permissions/requestApproval`, `mcpServer/elicitation/request`; `account/read` for login
+  state). Not the TypeScript SDK: it drives `codex exec`, cannot answer approvals mid-turn and
+  needs Node. Types: `codex app-server generate-json-schema` (pin the version tested; refuse
+  clearly on an incompatible one).
+- **Gemini**: the Agent Client Protocol (`gemini --acp`; check `--experimental-acp` on older
+  builds): `initialize` (client capabilities `fs.readTextFile` / `fs.writeTextFile`, no terminal),
+  `authenticate`, `session/new` (cwd, `mcpServers` with the AMark server over http + headers),
+  `session/load` when offered, `session/prompt`, `session/update` notifications,
+  `session/request_permission`, `session/cancel`. Written as a generic ACP client so other ACP
+  agents can follow; Gemini is the one offered and labelled experimental (it is not installed on
+  the build machine, and Google moved unpaid / Google One users to another CLI in June 2026).
+
+### One agent model (parity)
+
+- A `Provider` abstraction in `src-tauri/src/agent/`: spawn / resume / send / interrupt / shutdown,
+  login state, models, and a stream of the **existing** `Parsed` events; everything after that
+  (items reducer, persistence, turn state machine, chat UI) is shared and unchanged. Claude moves
+  behind it first with no behaviour change.
+- **Same briefing** for all (Claude: `--append-system-prompt`; Codex: `developerInstructions`;
+  ACP: a leading text block on the first prompt of a session, not repeated on resume).
+- **Same AMark tools**: one MCP server; Codex gets it via the `config` override of `thread/start`
+  (`mcp_servers.amark` = the URL with the bearer header), ACP via `session/new` `mcpServers`.
+- **Consent for AMark tools**: Claude asks through its permission prompt tool. Codex and ACP have no
+  such hook for MCP tools, so for their sessions the MCP server asks itself, inline, before the
+  call runs, through the same `approvals` / `cards` code (same Offer, same "until the agent
+  finishes", same "Always" rules, same element binding and dispatch re-check). A session records
+  which path it uses; a call is never asked twice nor zero times.
+- **Consent for the agent's own tools**: Codex runs with `sandbox: read-only` and
+  `approvalPolicy: on-request`, so every write and every command that is not plainly read-only
+  comes to AMark as an approval request; ACP permission requests likewise. AMark answers from its
+  own rules (the read-only shell tier, turn grants, policy modes, write scope), with the same
+  cards; it never forwards an "always" to the agent's own memory (`acceptForSession` /
+  `allow_always` are not used: AMark keeps its own grants so they read and expire the same way).
+- **Read boundary**: Claude: `--settings` deny rules (today). Codex: a permission profile passed
+  in `config` that denies AMark's private data folder, `~/.claude`, `~/.codex` (except what Codex
+  itself needs) and is enforced by Codex's OS sandbox; verify with a real `codex` that a read of
+  the denied folder fails. ACP: file reads/writes go through AMark (`fs/*`) and pass the same
+  boundary and write-scope checks as the MCP tools; shell commands get cards (never "Always").
+- **Edit policy**: writes to `propose` / `comment` files by the agent's own tools are declined
+  with the same message Claude gets (use `propose_edit` / comments); `audit` and `direct` as for
+  Claude. `amark check --staged` is agent-independent already.
+- **Items**: the agents' own tools map onto the existing item kinds (read, edit/write, shell,
+  search, fetch, MCP call, thinking, message) with the same row wording; usage/cost shown where
+  the agent reports it, hidden otherwise (no fake numbers).
+- **Choosing**: New chat → agent picker (only agents found on the machine; a missing or logged-out
+  one says how to install / log in, AMark never handles credentials); a chat keeps its agent;
+  per-agent model list; Settings > Tools gets the binary paths. Resume works per agent.
+
+### Parity check (the acceptance test)
+
+One scripted scenario suite runs against a stub of each agent (stub `claude` stream-json, stub
+`codex app-server`, stub ACP agent): plain answer, thinking, AMark tool needing a card (allow /
+deny / until-finished / always), shell read-only tier and an elevated command, a write to a
+`direct` file and a refused write to a `propose` file, a browser click bound to an element, an
+interrupt, a follow-up queued during a turn, resume after restart. The suite asserts the **same
+chat items, the same cards (text, buttons, tier) and the same outcomes** for all three. Plus one
+real-app run with the real `codex` (a few short turns on the author's own account).
+
+### Streams
+
+1. **P1 Foundation (Sonnet)**: the Provider abstraction, Claude behind it unchanged, server-side
+   consent path for MCP tools (unused by Claude), the parity-suite harness with the Claude stub,
+   agent picker UI with only Claude enabled.
+2. **P2 Codex (Sonnet)** and **P3 ACP / Gemini (Sonnet)** in parallel on top of P1, each adding its
+   stub to the parity suite.
+3. **Hardening (Opus 5.5 medium)**, **security (Fable 5.2 medium)**: Codex sandbox read boundary
+   with the real binary, no path around the cards, approval races, protocol version drift.
+4. **Review (GPT-6.2 Astra)**, fixes, release build, public repo update.

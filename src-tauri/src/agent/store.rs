@@ -1,6 +1,7 @@
 //! SQLite persistence for chat sessions and their display items.
 
 use super::items::Item;
+use super::provider::{ConsentPath, ProviderId};
 use crate::db::{now, Db};
 use crate::error::{AppError, AppResult};
 use rusqlite::{params, OptionalExtension};
@@ -10,6 +11,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
     pub id: String,
+    /// The id the chat's agent resumes its conversation by (the column kept its first name; every
+    /// provider uses it).
     pub claude_session_id: Option<String>,
     pub title: String,
     pub cwd: String,
@@ -18,6 +21,11 @@ pub struct SessionRow {
     pub last_usage: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The agent of the chat, for good. A name this build does not know (a newer AMark wrote the
+    /// database) reads as `None`: the chat shows, and says it cannot be run.
+    pub provider: Option<ProviderId>,
+    /// Who asks the user about AMark's tools in this chat.
+    pub consent_path: ConsentPath,
 }
 
 fn map_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
@@ -31,10 +39,12 @@ fn map_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         last_usage: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        provider: ProviderId::parse(&r.get::<_, String>(9)?),
+        consent_path: ConsentPath::parse(&r.get::<_, String>(10)?).unwrap_or_default(),
     })
 }
 
-const COLS: &str = "id, claude_session_id, title, cwd, model, total_cost_usd, last_usage, created_at, updated_at";
+const COLS: &str = "id, claude_session_id, title, cwd, model, total_cost_usd, last_usage, created_at, updated_at, provider, consent_path";
 
 /// Returns the new image's id.
 pub fn image_insert(db: &Db, session_id: &str, mime: &str, data: &[u8]) -> AppResult<String> {
@@ -50,13 +60,19 @@ pub fn image_get(db: &Db, session_id: &str, id: &str) -> AppResult<Option<(Strin
     Ok(conn.query_row("SELECT mime, data FROM agent_images WHERE session_id = ?1 AND id = ?2", params![session_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
 }
 
+/// A Claude chat (tests; the app names the provider).
+#[cfg(test)]
 pub fn session_create(db: &Db, cwd: &str, model: Option<&str>) -> AppResult<SessionRow> {
+    session_create_for(db, ProviderId::Claude, ConsentPath::PermissionHook, cwd, model)
+}
+
+pub fn session_create_for(db: &Db, provider: ProviderId, consent: ConsentPath, cwd: &str, model: Option<&str>) -> AppResult<SessionRow> {
     let id = uuid::Uuid::new_v4().to_string();
     let t = now();
     let conn = db.conn();
     conn.execute(
-        "INSERT INTO agent_sessions (id, title, cwd, model, created_at, updated_at) VALUES (?1, '', ?2, ?3, ?4, ?4)",
-        params![id, cwd, model, t],
+        "INSERT INTO agent_sessions (id, title, cwd, model, created_at, updated_at, provider, consent_path) VALUES (?1, '', ?2, ?3, ?4, ?4, ?5, ?6)",
+        params![id, cwd, model, t, provider.as_str(), consent.as_str()],
     )?;
     Ok(conn.query_row(&format!("SELECT {COLS} FROM agent_sessions WHERE id = ?1"), [&id], map_row)?)
 }
@@ -149,6 +165,20 @@ pub fn items_list(db: &Db, session_id: &str) -> AppResult<Vec<Item>> {
 mod tests {
     use super::*;
     use crate::agent::items::Reducer;
+
+    #[test]
+    fn a_chat_keeps_its_agent_and_consent_path() {
+        let db = crate::db::open_in_memory().unwrap();
+        let claude = session_create(&db, "/tmp", None).unwrap();
+        assert_eq!((claude.provider, claude.consent_path), (Some(ProviderId::Claude), ConsentPath::PermissionHook));
+        let other = session_create_for(&db, ProviderId::Codex, ConsentPath::ServerSide, "/tmp", None).unwrap();
+        assert_eq!((other.provider, other.consent_path), (Some(ProviderId::Codex), ConsentPath::ServerSide));
+        let json = serde_json::to_value(&other).unwrap();
+        assert_eq!((&json["provider"], &json["consentPath"]), (&serde_json::json!("codex"), &serde_json::json!("server_side")));
+        // A row a newer AMark wrote with an agent this build does not know is not run as Claude.
+        db.conn().execute("UPDATE agent_sessions SET provider = 'future' WHERE id = ?1", [&other.id]).unwrap();
+        assert_eq!(session_get(&db, &other.id).unwrap().unwrap().provider, None);
+    }
 
     #[test]
     fn session_and_items_roundtrip() {

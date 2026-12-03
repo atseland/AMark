@@ -73,11 +73,11 @@ describe("what the buttons give", () => {
     // Without a turn to last for, there is only this one call.
     expect(q(card(approval({ name: "Write", input: { file_path: "/p/ws/draft.md", content: "x" }, card: { file } })), "approve-turn")).toBeNull();
   });
-  it("lets a read-only command be allowed until the agent finishes, never for longer (N3-02)", () => {
-    const el = card(approval({ input: { command: "git status --short" }, card: { folder: "/p/ws", readOnly: true, turnScope: "read-only commands" } }));
-    expect(q(el, "chat-approval")!.getAttribute("data-risk")).toBe("normal");
-    expect(q(el, "approval-headline")!.textContent).toBe("Run a read-only command in ws");
-    expect(q(el, "approve-turn")!.textContent).toBe("Allow read-only commands until the agent finishes");
+  it("has no card of its own for a read-only command: such a command runs without one (M8), any other is elevated", () => {
+    // A stored card of an earlier version still reads as a command.
+    const el = card(approval({ input: { command: "git status --short" }, card: { folder: "/p/ws" } }));
+    expect(q(el, "approval-headline")!.textContent).toBe("Run a command in ws");
+    expect(q(el, "approve-turn")).toBeNull();
     expect(q(el, "approve-session")).toBeNull();
     expect(q(el, "approval-payload")!.textContent).toBe("git status --short");
   });
@@ -94,14 +94,14 @@ describe("what the buttons give", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.body.appendChild(document.createElement("div"));
     const root: Root = createRoot(host);
-    act(() => root.render(<>{renderItems([approval({ card: { readOnly: true, turnScope: "read-only commands" } })], ctx())}</>));
+    act(() => root.render(<>{renderItems([approval({ card: { turnScope: "changes to files in ws" } })], ctx())}</>));
     act(() => (q(host, "approve-turn") as HTMLButtonElement).click());
     expect(respond).toHaveBeenCalledWith("a", "turn");
     act(() => root.unmount());
   });
   it("says for how long a turn-long permission was given once the card is answered", () => {
-    const item = approval({ status: "allowed", permission: { id: "p1", label: "run read-only commands in ws" }, card: { readOnly: true, turnScope: "read-only commands" } });
-    expect(outcome(item, new Set(["p1"]))).toEqual({ tone: "allowed", text: "Allowed by you: run read-only commands in ws, until the agent finishes", withdraw: "p1" });
+    const item = approval({ status: "allowed", permission: { id: "p1", label: "change files in ws" }, card: { turnScope: "changes to files in ws" } });
+    expect(outcome(item, new Set(["p1"]))).toEqual({ tone: "allowed", text: "Allowed by you: change files in ws, until the agent finishes", withdraw: "p1" });
     expect(outcome(item, new Set())!.text).toBe("Allowed by you, for that turn");
   });
 });
@@ -168,5 +168,22 @@ describe("the diff on a card (N3-10, A10)", () => {
     const same = card(approval({ name: "Write", input: { file_path: "/p/notes.md", content: "a\n" }, card: { file: file([]) } }));
     expect(q(same, "approval-diff")!.textContent).toContain("No lines change.");
     expect(q(same, "approval-endings")).toBeNull();
+  });
+});
+
+describe("when a waiting card ends (M8 hardening)", () => {
+  it("says it on every card in the same words, whatever the agent", async () => {
+    const { expiresWords } = await import("./approvalText");
+    const now = new Date(2026, 11, 3, 14, 0).getTime();
+    const soon = new Date(2026, 11, 3, 14, 9).getTime();
+    const at = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    expect(expiresWords(soon, now)).toBe(at(new Date(soon)));
+    const night = new Date(2026, 11, 4, 2, 0);
+    expect(expiresWords(night.getTime(), now)).toBe(`tomorrow at ${at(night)}`);
+    for (const name of ["Bash", "mcp__amark__browser_click"]) {
+      const el = card(approval({ name, expiresAt: soon }));
+      expect(q(el, "approval-expires")?.textContent).toMatch(/^If nobody answers by .+, this request ends and the agent is told\.$/);
+    }
+    expect(q(card(approval({})), "approval-expires")).toBeNull();
   });
 });

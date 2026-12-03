@@ -231,10 +231,8 @@ pub fn decision_for(choice: Choice, input: &Value) -> Value {
         Choice::Once | Choice::Turn | Choice::Session => allow_json(input),
         Choice::Deny => deny_json("The user denied this action. Do not retry it; explain what you wanted to do or choose another way."),
         Choice::Cancelled => deny_json("The approval request was cancelled before the user answered, so the action was not allowed. Ask the user in the chat if you still need it."),
-        Choice::Expired => deny_json(&format!(
-            "Nobody answered the approval request within {} hours, so it expired and the action was not run. Tell the user and ask them to send a message when they want you to try again.",
-            APPROVAL_TIMEOUT.as_secs() / 3600
-        )),
+        // The wait depends on the agent (`Provider::card_wait`): the card shows when it ends.
+        Choice::Expired => deny_json("Nobody answered the approval request in time, so it expired and the action was not run. Tell the user and ask them to send a message when they want you to try again."),
     }
 }
 
@@ -840,7 +838,7 @@ mod tests {
         assert_eq!(Choice::parse("expired"), None, "the user cannot choose it");
         let d = decision_for(Choice::Expired, &json!({}));
         assert_eq!(d["behavior"], "deny");
-        assert!(d["message"].as_str().unwrap().contains("12 hours"));
+        assert!(d["message"].as_str().unwrap().contains("expired"));
         // AMark's own deadline must come first, and be far beyond the client's 60 s default.
         assert!(CLIENT_TOOL_TIMEOUT > APPROVAL_TIMEOUT);
         assert!(APPROVAL_TIMEOUT >= std::time::Duration::from_secs(3600));

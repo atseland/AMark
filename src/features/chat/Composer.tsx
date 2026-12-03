@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
+import { activeAgent, modelLabel } from "./agents";
 import { pastedImages } from "./compose";
 import { useComposer, withPrefill } from "./composerStore";
 import { dataUrl } from "./images";
 import { answeredBy } from "./itemState";
 import { QueuedMessages } from "./Queued";
 import { useChat } from "./store";
-import { MODELS } from "./types";
 
 /** Images and attached text waiting to be sent, each removable. */
 function Waiting() {
@@ -53,6 +53,7 @@ export function Composer() {
   const send = useChat((s) => s.send);
   const interrupt = useChat((s) => s.interrupt);
   const cli = useChat((s) => s.cli);
+  const agent = useChat(activeAgent);
   const hasWaiting = useComposer((s) => s.images.length + s.attachments.length > 0);
   const focusWanted = useComposer((s) => s.focusWanted);
   const incoming = useComposer((s) => s.incoming);
@@ -114,7 +115,7 @@ export function Composer() {
     else setText(t);
   };
 
-  const placeholder = blocked ? "Claude Code is not ready (see above)" : busy ? "Write a follow-up: Enter queues it" : "Ask the agent…  Paste or drop images. Shift-Enter for a new line.";
+  const placeholder = blocked ? `${agent.product} is not ready (see above)` : busy ? "Write a follow-up: Enter queues it" : "Ask the agent…  Paste or drop images. Shift-Enter for a new line.";
 
   return (
     <div className="border-t border-line p-2">
@@ -164,14 +165,14 @@ export function Composer() {
             value={model}
             onChange={(e) => setModel(e.target.value)}
             disabled={busy}
-            title={model === "default" && resolved ? `Model: Claude Code's default, ${resolved} answered last` : "Model"}
+            title={model === "default" && resolved ? `Model: ${agent.product}'s default, ${resolved} answered last` : "Model"}
             aria-label="Model"
             data-testid="chat-model"
             className="ml-1 min-h-6 min-w-0 shrink rounded border border-control bg-transparent px-1 py-0.5 text-[11.5px] text-muted"
           >
-            {MODELS.map((m) => (
+            {agent.models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.id === "default" && resolved ? `Default (${resolved})` : m.label}
+                {modelLabel(agent, m.id === "default" && resolved ? `Default (${resolved})` : m.label)}
               </option>
             ))}
           </select>

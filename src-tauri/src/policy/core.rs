@@ -300,7 +300,7 @@ pub fn symlink_targets(root: &Path, policy: &Policy) -> Vec<(PathBuf, Mode, Stri
 }
 
 pub fn load_policy(root: &Path) -> LoadedPolicy {
-    load_policy_with(root, &crate::guard::store::Store::memory(), &crate::guard::store::Store::default_store())
+    load_policy_with(root, &crate::guard::store::Store::memory(), &crate::guard::store::Store::for_check())
 }
 
 /// `load_policy` with the stores spelled out: `memory` for the last readable version, `approvals`

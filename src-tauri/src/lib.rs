@@ -115,6 +115,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().data_dir()?.join(APP_DIR_NAME);
+            // The app reads the shared approval store, also when started from an agent's shell.
+            guard::store::ignore_view_env();
             // First: the log file and the panic hook, so everything after this can be diagnosed.
             diag::init(&dir);
             let database = db::open(&dir.join("amark.db")).map_err(|e| e.to_string())?;
@@ -201,6 +203,7 @@ pub fn run() {
             browser::browser_download_dismiss,
             browser::browser_notice_dismiss,
             browser::browser_auth_respond,
+            agent::agent_providers,
             agent::agent_cli_status,
             agent::agent_sessions_list,
             agent::agent_session_create,
@@ -310,7 +313,7 @@ pub fn run() {
             }
         }
         if let tauri::RunEvent::Exit = &event {
-            // No orphan `claude` processes, and stop the tool server.
+            // No orphan agent processes, and stop the tool server.
             handle.state::<std::sync::Arc<agent::manager::AgentManager>>().shutdown();
             mcp::shutdown(handle);
             browser::shutdown();

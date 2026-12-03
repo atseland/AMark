@@ -1,0 +1,26 @@
+{
+  "title": "How long are my notes?",
+  "resumable": true,
+  "items": [
+    {
+      "text": "How long are my notes?",
+      "kind": "user"
+    },
+    {
+      "text": "Let me look at the notes.",
+      "kind": "thinking"
+    },
+    {
+      "text": "They are short.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

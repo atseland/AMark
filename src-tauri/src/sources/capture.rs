@@ -18,7 +18,7 @@ pub(super) fn capturable(url: &str) -> Result<(Url, String), String> {
         let _ = u.set_password(None);
     }
     if crate::private_data::is_private_page(u.as_str()) {
-        return Err("this page is part of AMark's own private data and is not captured".to_owned());
+        return Err("this page is part of AMark's own private data, or of an agent's own folder, and is not captured".to_owned());
     }
     let site = site_of(u.as_str()).ok_or_else(|| "the tab has no page to capture".to_owned())?;
     Ok((u, site))

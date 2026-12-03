@@ -47,9 +47,9 @@ pub async fn list_dir_tree(root: String, show_ignored: Option<bool>, max_nodes: 
     if !agent.unwrap_or(false) {
         return afs::scan_tree(root, show_ignored, max_nodes);
     }
-    let boundary = crate::private_data::Boundary::current();
+    let boundary = crate::private_data::Boundary::for_agents();
     if boundary.covers_path(root) {
-        return Err(crate::error::AppError::Invalid(format!("{} is inside AMark's own private data, which is not listed", root.display())));
+        return Err(crate::error::AppError::Invalid(format!("{} is inside AMark's own private data or an agent's own folder, which is not listed", root.display())));
     }
     afs::scan_tree_skipping(root, show_ignored, max_nodes, move |p| boundary.is_place(p))
 }

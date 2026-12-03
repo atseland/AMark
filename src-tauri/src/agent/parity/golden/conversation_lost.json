@@ -1,0 +1,38 @@
+{
+  "title": "Remember this",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Remember this",
+      "kind": "user"
+    },
+    {
+      "text": "I will remember.",
+      "kind": "text"
+    },
+    {
+      "text": "Do you still?",
+      "kind": "user"
+    },
+    {
+      "text": "The agent could not continue the earlier conversation, so this message was not sent. Send it again to start a new conversation.",
+      "kind": "error"
+    },
+    {
+      "text": "Do you still?",
+      "kind": "user"
+    },
+    {
+      "text": "resumed: no",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

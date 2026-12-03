@@ -1,0 +1,33 @@
+{
+  "title": "Look it up",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Look it up",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "WebSearch",
+      "input": {
+        "query": "amark markdown editor"
+      },
+      "result": "Searched the web for “amark markdown editor”.",
+      "isError": false
+    },
+    {
+      "text": "Found it.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

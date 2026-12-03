@@ -13,7 +13,7 @@ one place that says what AMark defends against and what it does not.
 | --- | --- |
 | The user's files and repositories | Documents, source code, shell and tool configuration. A write to the wrong file (`~/.zshrc`, a git hook, Claude Code's settings) is code execution later. |
 | Sessions in the browser panel | Its tabs share one cookie store: a tab can be the user's mail, bank or work account. |
-| The user's `claude` login | AMark runs the user's own CLI; whoever steers that process spends the user's account and acts with the user's tools. |
+| The user's `claude`, `codex` and `gemini` logins | AMark runs the user's own CLI; whoever steers that process spends the user's account and acts with the user's tools. |
 | Captured pages (M5c) | The text and a screenshot of a page as the browser showed it, which can be a signed-in page: mail, bank, work. |
 | The approval state | Which text of a `propose` file the user approved, which repositories they trusted, what they allowed an agent to do. An attacker who can forge an approval needs nothing else. |
 | What leaves the machine | Document text, file contents and page contents must not be sent out without the user having chosen it. |
@@ -26,6 +26,7 @@ one place that says what AMark defends against and what it does not.
 | **A document or repository** the user opens (a Markdown file from someone else, a cloned or unpacked project) | Markdown, raw HTML, links, images, Mermaid / KaTeX source, front matter, `.amark/policy.toml`, git configuration and attributes if the `.git` folder came along | Script execution in the app's webview, files outside the folder, network requests the user did not allow, programs started from git config |
 | **A prompt-injected agent** (the in-app chat after reading a hostile page or document, or another agent using `amark` / `amark mcp`) | Every MCP tool call the agent can make, with any arguments | Actions the user did not approve: writing outside the documents, reading signed-in pages, sending data out, approving its own work |
 | **Another local process or user** | Requests to 127.0.0.1, files in shared folders (`/tmp`), environment of a process it starts | The servers' tokens, the app's data, a way to run code inside AMark |
+| **An agent's own configuration** (M8): the user's `~/.codex` and `~/.gemini`, a folder's `.codex`, `.gemini` and `.env`, files a prompt-injected agent writes there for its next start | Allow rules, approval modes, permission profiles, hooks, the address of the model | Running a command, a write or a page fetch without AMark's card where AMark's own rules ask; reading AMark's data |
 | **A malicious git config / hook / filter** | Whatever `.git/config`, `.gitattributes` and hooks say | Running before the user trusted the repository |
 
 ### What AMark does not defend against
@@ -82,7 +83,7 @@ scheme in `img-src` only. "Open live page" loads only `http`, `https` and `file`
 navigation the user clicked. Tests: `source_scheme::tests`, `lib/csp.test.ts`,
 `sources/textFragment.test.ts`, `sources/SourceViewer.test.tsx`; real app: `docs/DEVLOG.md`, M5c C3.
 
-**The MCP server and the CLI endpoint** listen on 127.0.0.1 with random ports. Every `claude`
+**The MCP server and the CLI endpoint** listen on 127.0.0.1 with random ports. Every agent
 process has its own random token that maps to its chat session on the server; the CLI endpoint has
 a separate token in `endpoint.json` (0600, written through an exclusive temp file). Since M6 both
 refuse any request that carries an `Origin` header or a `Host` other than the loopback address
@@ -191,9 +192,10 @@ What a card says and what an answer gives are both settled on the server (`agent
   write, an export, a fetch, accepting a change) and never for an elevated call. On a navigation
   card it gives the site read only; the navigation is that one call. The button says how long it
   lasts (until withdrawn, the chat is deleted or AMark quits).
-- **"Allow … until the agent finishes"** is a button of its own on two kinds of card: a read-only
-  command (see *Shell tier rules*) and a change to a file inside the chat's folder that is not of
-  elevated risk. It lets later calls of the same kind in the same folder run until the turn ends
+- **"Allow … until the agent finishes"** is a button of its own on one kind of card: a change to
+  a file inside the chat's folder that is not of elevated risk. (Until M8 a read-only command
+  had such a card too; it now runs without one, see *Shell tier rules*.) It lets later calls of
+  the same kind in the same folder run until the turn ends
   (result, stop, process exit, next message); each such call is judged again when it comes, so a
   write that leaves the folder, touches `.git` / `.claude` / `.amark` or is refused by the edit
   policy still asks or is refused. It is not offered when no turn is running.
@@ -202,6 +204,16 @@ What a card says and what an answer gives are both settled on the server (`agent
   permissions; a call that goes away after the answer was delivered but before it read it takes
   the permission back (`Approvals::respond`, `received`, `abandon`). The same words for the same
   length of time are one permission, listed once.
+- **An answer about a file change is for the file the card named** (M8 review, R4). When the
+  card is made, AMark notes the file the path leads to (every link followed) and what the card
+  says of it (inside the chat's folder or not, a settings folder, `.env`, AMark's data):
+  `cards::WriteBinding`. When the user allows, both are taken again; if a link on the way now
+  leads elsewhere, or the change now needs another kind of card, the answer the agent gets is a
+  refusal with a sentence ("… Nothing was written. Ask again …"). This holds for every agent
+  (`manager::request_approval`). Claude Code and Codex write by themselves right after the
+  answer; an ACP agent's text is written by AMark, which checks a third time at that moment
+  (see "ACP agents"). Before, a card could say "an ordinary change inside the folder" and the
+  approved text land in a file outside it, when a link was swapped while the card waited.
 - **A file change is shown as what changes**, line endings included (M7 review, A10): lines are
   compared without what ends them, and a change that is only in line endings (CRLF against LF, a
   last line with or without a line break) is said in a sentence, since a list of lines cannot
@@ -271,9 +283,281 @@ form's destination is not shown; between the last check in the page and a real k
 reaching WebKit the page can still move (the window is one event-loop turn; a real click that
 lands elsewhere is reported, as before).
 
+### Consent paths (M8)
+
+Who asks the user is fixed per chat by its agent. `permission_hook` (Claude Code): the agent calls
+the `approve` tool before a tool that is not pre-allowed. `server_side` (agents without such a
+hook: Codex, Gemini): `mcp::authorize` asks when the call arrives. Both run
+`AgentManager::request_approval`, so the edit policy, the cards, the grants, the element and option
+binding (above) and the dispatch re-check are one code, and `authorize` asks on either path when it
+finds no approval for the exact call: a call cannot run unasked. It is not asked about twice:
+`approve` is neither listed to nor honoured for a `server_side` chat, and a `server_side` agent's
+own question about a call to AMark's tools is answered "allow" without a card and without a grant
+(`SessionLink::approve`), leaving the card to the call. That answer depends on the provider naming
+a call `mcp__amark__…` only when its protocol attributes it to the `amark` server: a provider that
+named another server's tool so would let it run unasked. For a `server_side` chat the editor's
+gate for accepting changes is consulted before the card, so a call it refuses raises none.
+Tests: `agent::parity::consent` (every tool that can need the user, every answer, both paths).
+
+**An agent that stops waiting** (M8 Security). A card belongs to the call that waits for it. When
+the agent's MCP client gives up on the call and says so (`notifications/cancelled`; Gemini CLI
+does after its 10 minutes, whatever timeout AMark asks for), the waiting call is dropped, the
+card is withdrawn ("cancelled"), a permission its answer had just recorded is taken back
+(`Approvals::abandon`), and an answer given afterwards finds no card: nothing runs. A stop, the
+end of the turn and the end of the process withdraw every open card of the chat the same way.
+Not covered: a client that only drops the HTTP request without saying so leaves the card open
+until the turn ends; an answer in that time runs the call the card describes (bound to its tab
+and element as always) although the agent no longer reads the result.
+Test: `agent::parity::gemini::a_card_the_agent_gave_up_on_is_withdrawn_when_it_says_so` (over HTTP).
+
+**One rule for every agent** (M8 Security): what runs without a card is decided by AMark, not by
+the agent's own notion of a harmless call. Without a card: AMark's read-only tools, plain reads
+and searches of files (kept from AMark's data by deny rules or the sandbox), a command in the
+read-only tier (*Shell tier rules*) and a web search (a query; it opens no page: `cards::web_search`
+takes only `WebSearch` with a `query`, so `WebFetch` and the browser tools keep their cards;
+Claude Code's `WebSearch` is answered "allow" by the `approve` tool and is not pre-allowed on
+its command line). Everything else asks, for Claude, Codex and Gemini alike. Tests:
+`agent::parity::scenarios` (`shell_tiers`, `web_search`: the same transcript for the three stubs).
+
+### Codex (M8 P2): read boundary and consent
+
+`agent/provider/codex/`; keys and behaviour of Codex 0.172. Another minor version is refused.
+
+**What Codex may do by itself: nothing that runs a program.** Every conversation (new and
+resumed) is started with a permission profile that extends `:read-only`, `approvalPolicy:
+untrusted`, `approvalsReviewer: user` (so no automatic reviewer of the user's configuration
+answers) and a `config` override. AMark checks that the answer reports exactly that (the policy,
+the read-only sandbox, no network, the profile it sent, extending `:read-only`) and otherwise
+refuses the conversation (`setup::confirm`). With `untrusted`, Codex 0.172 asks AMark before
+every command, `ls` included; AMark answers from its own read-only tier (*Shell tier rules*), so
+a tier command runs without a card and any other gets one, as for Claude. A command AMark
+accepts still runs inside the sandbox; one Codex asks to run outside it is asked about again.
+
+**The shell Codex wraps a command in** (`/bin/zsh -lc 'ls -a'`) is taken off before the tier
+judges the command, and only then: the first word is exactly `/bin/sh`, `/bin/bash` or `/bin/zsh`
+(the shells macOS ships, on the sealed system volume; `events::SYSTEM_SHELLS`). A program that
+only has a shell's name (`sh`, `./bash`, `/project/bin/zsh`, `/bin/../x/sh`) is what Codex would
+start, so the whole line is judged (it is never in the tier) and the card shows the real
+program (M8 review, R1; before, `./sh -c 'ls -a'` ran a file of the project named `sh` without a
+card). Cost: where Codex uses a shell from elsewhere (a Homebrew `bash` as the login shell),
+every command has a card.
+(Until M8 Security the policy was `on-request`: Codex then ran any command in its sandbox
+without asking, e.g. `cat` of a file outside the chat's folder.)
+
+**The profile's name is new for every conversation** (`setup::profile_name`, `amark-<random>`).
+Codex merges all configuration layers into a profile of the same name, and a more specific
+path wins: with the fixed name `amark`, a `[permissions.amark.filesystem]` entry in the user's
+or a trusted project's `config.toml` (`"<AMark's data>/sources" = "read"`) reopened what AMark
+denied (seen with `codex sandbox`: the denied file was printed; with a name the file could not
+know, "Operation not permitted").
+
+**Read boundary** (`setup::closed_places`, `deny` entries enforced by Codex's Seatbelt sandbox):
+AMark's private places (as above), the token folders of every AMark run (`$TMPDIR/amark-*`),
+the other agents' own folders (Claude Code's and Gemini CLI's, see "Each agent's own folder is
+closed to the others" below), Codex's own folder (the one it reports, and `~/.codex` when that
+is another) and the real targets of its `auth.json`, `.credentials.json` and `config.toml`. Of
+Codex's folder a command may still read `skills`, `shell_snapshots`, `tmp` (helper programs) and
+`packages`. Both the spelled and the resolved path are listed.
+
+**What a pre-commit check needs: the chat's own copy of the approval records** (M8 review,
+R3; `guard::store`, `VIEW_ENV`). An `amark check --staged` the agent runs (a pre-commit hook)
+must see the approved text of the project's protected files, or it refuses every commit of an
+approved change. Until this review three folders of the shared store were readable in the
+sandbox for that (`policy/approvals`, `removals`, `last-valid`): they hold the approved text and
+the absolute paths of the protected files of *every* project AMark was used with, deleted and
+unmounted ones included, readable to every program the agent started. Now:
+
+- The shared store is closed in every sandbox, like the rest of AMark's data.
+- For each chat AMark makes `policy/views/<name>` inside its data folder: copies of the records
+  whose file lies inside the chat's folder or the project around it (`view_roots`: what an
+  `amark check` run there looks at; never the home folder or anything above it, also when the
+  home folder is itself a repository). The name is a hash of the chat's id.
+- The copy is kept current: made when the agent's process starts, brought up to date before
+  every message, and every record the app writes (an approval given in the window while the
+  agent works, a confirmed removal, a remembered policy file) reaches it at once. It is removed
+  with the chat and when AMark quits; what an earlier run left is removed at start.
+- The agent's process gets `AMARK_CHECK_STORE=<that folder>` (Claude Code and Gemini CLI in
+  their environment; Codex also through `shell_environment_policy.set`, so the user's own
+  environment policy cannot drop it), and its sandbox may read that one folder and write
+  nothing: not the shared store, not another chat's copy, not the list of copies.
+- `amark check` and the mode lookup (`Store::for_check`, `Store::memory`) read from the folder
+  the variable names only when it is a real folder directly inside AMark's `policy/views`,
+  named by hex digits. Only AMark can have made such a folder (no sandbox can write there, and
+  the hook guard refuses writes into AMark's data), so a variable pointed at a folder of one's
+  own is ignored and the check falls back to the shared store, which a sandboxed agent cannot
+  read: the check then refuses. Nothing is recorded through a copy.
+- The same for every agent: Claude Code's commands have no sandbox, but its process gets the
+  same variable, so a check sees the same records whichever agent runs it.
+
+Checked with the real `amark` command line tool inside both real sandboxes, each built by the
+code a chat uses (`agent::parity::closed::real_check_runs_on_a_chats_view_in_both_sandboxes`,
+opt-in; `sandbox-exec` with the ACP profile, and `codex sandbox` 0.172 with a conversation's
+permission profile and environment): the approved change of the chat's project passes; without
+the variable, in another project, and with a made-up copy the check refuses; `cat` of either
+record of the shared store, of a captured page and of another file in `policy` gives "Operation
+not permitted"; the copy cannot be written and the folder of copies cannot be listed.
+
+Not covered: a record of a protected link's target outside the project is not in the copy, and
+a check in another project than the chat's (`cd ../other && git commit`) knows no approval:
+both refuse (the user can commit). A record another program writes while a turn runs (`amark
+init` in a terminal) arrives with the next message.
+
+Checked with Codex 0.172: with `codex sandbox` (a denied folder, a link to it, another letter case,
+`/System/Volumes/Data/...`, the glob for token folders, a readable subfolder of a denied one) and
+in a real AMark conversation: `cat` and `head` through links in the chat's folder to a file in
+AMark's data and to one in Codex's folder gave "Operation not permitted", so did `view_image`, and
+so did the same `cat` after Codex asked to run it outside the sandbox and the user allowed the
+card.
+
+**Asking.** Every request of Codex goes through `requests::plan`:
+
+| Request | Answer |
+| --- | --- |
+| `item/commandExecution/requestApproval` | `SessionLink::approve` as `Bash {command}` (the wrapper of a system shell removed, see above; a command run in another folder is written as `cd <folder> && ...`, so it is never in the read-only tier). Typing into a running program and a network request keep names of their own (allow or deny, nothing remembered). A request for extra sandbox permissions is declined. |
+| `item/fileChange/requestApproval` | Each change as `Write` (new file), `Edit` / `MultiEdit` (patch), or the `rm` / `mv` command that does it, so the edit policy, write scope and card are Claude's. Changes the policy refuses are asked about first; one refusal declines the whole change. A path inside the read boundary is refused without a card. A change whose files AMark has not seen is declined. |
+| `item/permissions/requestApproval` | Nothing granted, with a sentence. |
+| `mcpServer/elicitation/request` | Codex's own "may this tool run" question about the `amark` server is accepted (AMark's server asks when the call arrives); every other form is declined with a sentence. |
+| anything else | an error. |
+
+The answer is `accept`, `decline` or `cancel` only: never `acceptForSession` or a rule amendment,
+so standing permissions exist only in AMark. A declined request carries no words, so the reason is
+added to the running turn (`turn/steer`), marked as AMark's note.
+
+**The user's own `mcp_servers.amark`** (README: `amark mcp` for agents outside AMark) cannot stay
+beside AMark's: Codex merges the two entries and refuses the conversation ("url is not supported
+for stdio"). AMark says so in a sentence before starting (`setup::OWN_SERVER`: rename yours);
+theirs is never used in AMark's place, and AMark's is never switched off by it.
+
+**Ways around the cards that are switched off per conversation:** the MCP servers of the user's
+configuration (as Claude's `--strict-mcp-config`), apps, plugins, Codex's own browser and computer
+use, sub-agents, goals, image generation. Web search is `cached` (never `live`, which would fetch
+addresses the model chooses). Only a call of the server `amark` gets the `mcp__amark__` name.
+
+**The token** of AMark's tools reaches Codex in the `config` override on its standard input: not in
+a file of AMark's, the command line or the environment. After the real run no bearer token was in
+any file Codex had written in its folder.
+
+**The reason for a refusal** reaches the model through `turn/steer`, which is input of the
+user's side. Only AMark's own words go there, marked as the app's note; a refusal can quote a
+file name the agent chose, so the note is one line without control characters, at most 1500
+characters (`steer_note`). Nothing a page or the agent says is forwarded otherwise.
+
+**Not covered.** The user's own Codex configuration still applies where AMark does not override
+it. An execution-policy rule (`rules/*.rules`) with `decision = "allow"` lets Codex run a
+matching command without asking AMark, as a Claude Code allow rule of the user does. Checked
+with Codex 0.172: such a command stays inside the read-only sandbox (a write and a read through
+a link into a denied folder gave "Operation not permitted", also when the model asked to run it
+outside the sandbox, which the rule answered without asking); it can read what the profile does
+not deny. Hooks of the user's configuration run as the user. A project's `.codex` folder is read
+only when the user trusted the project in Codex; it can add rules, hooks and settings AMark does
+not override, so a write into `.codex` is of elevated risk (*Protected names*). `cached` web
+search sends queries to OpenAI without a card, and what it opens comes from OpenAI's index, not
+from the site. A command the user allows to run outside the sandbox has the user's rights. A
+command the sandbox stops is not always reported as an item, so it may have no row.
+
+Tests: `agent::provider::codex::{setup,requests,events}::tests`, `agent::parity::codex::tests`
+(with the opt-in `real_codex_asks_amark_about_every_command`: the real program, the real
+provider, one turn).
+
+### ACP agents: Gemini (M8 P3)
+
+`agent/provider/acp` is the client, `agent/provider/gemini.rs` what Gemini CLI does its own way.
+What an ACP agent does cannot be forced through the protocol: it is a program running as the user,
+and AMark answers what it asks. The limits that do not depend on its goodwill are the sandbox, the
+MCP server's own checks and the checks on `fs/*`.
+
+- **Gemini asks AMark about everything but its own reading** (M8 Security). By itself Gemini CLI
+  0.72 runs commands it takes for harmless without asking (`cat`, `grep`, `echo`, `id` and
+  more, also chained; its list is wider than AMark's tier), and the user's own allow rules
+  (`~/.gemini/policies`), `tools.allowed` and approval mode (`yolo`, `auto_edit`) let any
+  command, and a page fetch, run unasked: seen with the real program, `touch x` ran without a
+  request. AMark therefore starts it with rules in the policy engine's highest tier
+  (`--admin-policy`, `gemini.rs::POLICY`, written anew for each process into a folder of its
+  own in the temp directory, which the sandbox lets the agent read and not write): the shell
+  tool always asks (the rule carries an `argsPattern`, because Gemini applies its "known safe
+  command" shortcut only to rules without one), Gemini's own tools that only read, search the
+  web or keep its notes are allowed, and every other tool asks. AMark then answers from its own
+  rules, so the read-only tier and the cards are the same as for Claude. Checked with the real
+  program against a home folder whose policies and settings allow everything: every command
+  outside the tier, every write and fetch came to AMark. A Gemini without `--admin-policy`, and
+  a Mac with system-wide Gemini policies (`/Library/Application Support/GeminiCli/policies`;
+  Gemini then ignores `--admin-policy`), is not started, with a sentence that says why.
+- **Read boundary.** The whole process tree runs under `sandbox-exec` with a profile that allows
+  everything except reading and writing AMark's own data (`private_data::places`, and the token
+  folders of any run; `acp/sandbox.rs`) and the other agents' own folders (Claude Code's and
+  Codex's; M8 review, R2: before, Gemini's own read tool, allowed by AMark's rules without a
+  card, read `~/.codex/auth.json`). Of AMark's data one folder stays readable and unwritable:
+  the chat's own copy of the approval records, as for Codex (see "What a pre-commit check
+  needs" above; checked with `sandbox-exec` and the real `amark` CLI). Checked in
+  `acp::sandbox::tests`: another letter case, `/System/Volumes/Data/...`, a link, and that no
+  hard link to a private file can be made from inside. The kernel judges the file reached, so links and other
+  spellings are covered, and so are the agent's shell commands. This is needed: Gemini CLI 0.72.0
+  reads and searches the disk itself and only asks the client for files around a write. If the
+  sandbox cannot be applied, the agent does not start. `fs/read_text_file` and
+  `fs/write_text_file` check the same places in AMark as well, and every agent's own folder
+  (`Boundary::for_agents`).
+- **Writes through `fs/write_text_file`.** Refused for AMark's data, the agents' own folders
+  and, with Claude's words, for `propose` and `comment` files. A write is silent only when it is exactly (file and content, once,
+  in the same turn) what a permission request just had allowed. Any other write is asked about
+  there, with the usual card, so an agent configured not to ask still cannot write unseen through
+  AMark. No write outside a running turn or after Stop.
+  **The write goes to the file the card was about, or nowhere** (M8 review, R4;
+  `files::write`). The approval carries the file the path led to when the card was made and
+  what the card said of it (`cards::WriteBinding`). When the text comes, the path is resolved
+  again and must lead to that same file, with the same thing to say of it (folder scope,
+  settings folders, `.env`, AMark's data); then AMark's data and the edit policy are asked once
+  more, for the path and for the file. Otherwise the agent gets a refusal with a sentence. The
+  text is written to the resolved file itself and never through a link that appeared at its
+  name since (`O_NOFOLLOW`). Not covered: a folder on the way replaced by a link in the
+  instant between that last look and the write (it takes a second program running at that
+  moment).
+- **Permission requests** go through `SessionLink::approve`: edit policy (every file the request
+  names, deletes and moves included), standing permissions, the cards. The answer is only ever an
+  `allow_once` or `reject_once` option; if the agent offers neither, `cancelled`. Plain reads and
+  searches are allowed without a card (as for Claude) unless they name AMark's data. A shell
+  command is read as one only from where the agent states it; one that runs elsewhere than the
+  chat's folder or in the background is elevated. No tool of the agent's own can carry the
+  `mcp__amark__` prefix; a request is taken to be about AMark's tools only where the protocol names
+  the server (`_meta.gemini-cli.mcp.server_name`, or the `mcp_amark_` registry name).
+- **AMark's tools** are `server_side` (above). Gemini's reports carry no arguments, so the MCP
+  server tells the chat's process of each call before running it and of its answer
+  (`Connection::amark_called`, `amark_answered`); the row shows exactly what was sent.
+- **Folder trust.** Gemini connects MCP servers only in a trusted folder, so AMark passes
+  `--skip-trust`, which also makes Gemini load the folder's `.gemini` settings and `.env` files
+  (hooks, allow rules, the address of the model). Where the chat's folder has a `.gemini`, or it
+  or a folder above it (below the home folder) has a `.env`, AMark does not start Gemini unless
+  the user already trusted the folder in Gemini, and never where they distrusted it. `.gemini` is
+  a protected name and a write to a `.env` file is elevated too (*Protected names*), so an agent
+  cannot quietly set that up. Also passed: `--approval-mode default`,
+  `--allowed-mcp-server-names amark`, `--extensions none`.
+- **Three flags are required** (M8 review, R6; `gemini.rs::REQUIRED`): `--admin-policy`,
+  `--allowed-mcp-server-names` and `--extensions`. A Gemini CLI whose `--help` does not list
+  one (as a flag of exactly that name) is not started, tested version or newer, at the check
+  of a newer version and at every start, with a sentence that names the flag. Before, the two
+  last were left out silently when missing, and such a Gemini would have started with the
+  user's own MCP servers and extensions, whose tools AMark knows nothing of. Gemini CLI 0.72.0
+  lists all three (checked with the real program).
+- **The user's own `amark` MCP server** in Gemini's settings is replaced, for the conversation, by
+  the one AMark names in `session/new` (Gemini builds a new entry under that name; read from its
+  source), so neither is AMark's switched off nor theirs used in its place.
+
+What this does not cover:
+
+- Hooks in the user's own `~/.gemini/settings.json` run as the user, as Claude Code's do. The
+  administrator's system settings are not AMark's to override.
+- Gemini's own read and search tools read any file the sandbox does not close, without a card
+  (as Claude's `Read`, `Glob`, `Grep`).
+- A permission request shows what the agent says it will do. An agent that runs something else is
+  not caught (the same holds for any program the user installs).
+- A shell command the user allows can rename a folder above AMark's data and read it there, as
+  with Claude's deny rules.
+- Signed-in state is guessed from whether Gemini's settings, `.env`, credential file or key
+  variables exist; no secret is read. AMark never calls `authenticate` for Gemini (it would write
+  Gemini's settings).
+
 ### Protected names (review F4)
 
-`.git`, `.claude` and `.amark` (and, in the hook guard, `hooks`, `config`, `settings.json`,
+`.git`, `.claude`, `.codex`, `.gemini` and `.amark` (and, in the hook guard, `hooks`, `config`, `settings.json`,
 `settings.local.json`, the managed settings folders and AMark's data folder) are compared as a
 disk that ignores letter case and Unicode form compares names: decomposed, case folded, without
 the characters HFS+ skips (`fsutil::folded_name`, `same_name`; `bridge/scope.ts::foldedName` for
@@ -282,6 +566,22 @@ formatted with, so a turn-long write permission never covers it and the hook gua
 The comparison is the same on a disk that tells the spellings apart; there it costs a card.
 One helper, used by `agent/cards.rs::warning` and `guard/hook.rs::classify` /
 `is_claude_settings`.
+
+**The names are looked for in the whole destination** (M8 review, R5): every part of the path
+the write resolves to, the chat's own folder included. A chat opened directly in a project's
+`.codex` (or `.claude`, `.gemini`, `.git`, `.amark`, or below one) therefore has no ordinary
+file: each write has its own elevated card and "changes to files in the folder until the agent
+finishes" covers none. Before, the names were looked for only below the chat's folder, so in
+such a chat `config.toml` was an ordinary file. Cost: a chat whose folder lies inside such a
+folder for another reason (a worktree under `.claude/worktrees`) asks for every write.
+
+`.codex` and `.gemini` hold what Codex and Gemini CLI load from a folder the user trusted in
+them (rules, hooks, permission profiles, settings), and Gemini loads `.env` from the chat's
+folder and the folders above it (the address of the model, keys). A prompt-injected agent that
+could write these quietly would give itself more at its next start, so a write into `.codex` or
+`.gemini`, or to a file named `.env`, is of elevated risk for every agent: its own card each
+time, never covered by "changes to files in the folder until the agent finishes" (M8 Security;
+`.codex` was missing from the list).
 
 Not covered: the edit policy's own patterns (`policy/core.rs`, `CLAUDE.md`, `AGENTS.md`, keys
 of `.amark/policy.toml`) are matched by letter case. A protected file that exists is found
@@ -292,9 +592,14 @@ can be created under another case (`claude.md`).
 
 Every tool that takes a command line is of elevated risk (warning, no filled button, nothing
 remembered, each call asks), with one exception that `agent/shell.rs` decides from the text of
-the command alone. A `Bash` call is of normal risk, and can be allowed **until the agent
-finishes its turn** ("Allow read-only commands until the agent finishes"; never "Always"), only
-when all of this holds:
+the command alone: a command in the **read-only tier runs without a card, for every agent**
+(M8; decided for parity). Before M8 Security such a command had a card of normal risk that could
+be allowed until the agent finished; Codex and Gemini ran their own, wider notion of a harmless
+command without asking, and Claude's `Read`, `Glob` and `Grep` never asked. Now the agents are
+set up to ask AMark about every command (Claude through `approve`, Codex with `approvalPolicy:
+untrusted`, Gemini through AMark's admin policy) and this one check answers for all three. The
+chat row shows the command and its output. A `Bash` call is in the tier only when all of this
+holds:
 
 - The call asks for nothing but to run the command in the foreground (no background run, no
   sandbox override, no unknown field).
@@ -326,6 +631,11 @@ when all of this holds:
   history and objects hold the whole repository: from a folder inside a trusted repository,
   `git log -p`, `git show` and `git diff` give the files beside it, so there every git command
   has the elevated card (review F4).
+
+Since a tier command asks nobody, the list is deliberately short and each rule above is a
+reason not to widen it: what it admits is no more than the card-free file reads already give
+(names, sizes and the first or last lines of files inside the chat's folder, and the history of
+a repository the user trusted).
 
 Everything else stays elevated, and its card lists what stands out in the command (a pipe into a
 shell, substitution, more than one command, redirection, `sudo`, deleting, the network, changing
@@ -366,7 +676,9 @@ anything that cannot be judged. A failed question refuses the call.
 | The browser panel | No agent navigation to a private `file://` address (no card), no page tool and no capture on a tab that shows one (a user can), a result from one is withheld. |
 | Export | An image from private data is never staged. |
 | `amark propose` / `amark mcp` with AMark closed | `guard::is_own_data`: no proposal for a file in the data folder, so it is not read. `amark mcp`'s `list_decisions` gives only the site of a cited capture. |
-| Claude Code's own `Read`, `Glob`, `Grep` (pre-approved for any path) | Deny rules for every private place, passed as `--settings` (`agent/process.rs::private_settings`). Checked with Claude Code 2.1.333: also through a symlink, another letter case and a `Grep` from above. This part rests on Claude Code's rule matching. |
+| Codex's commands and `view_image` (in its sandbox) | `deny` entries of the conversation's permission profile, whose name is new each time; a file change into these places is refused without a card (see "Codex (M8 P2)" above). Readable exception: the chat's own copy of the approval records (`policy/views/<name>`), not the shared store. |
+| Gemini's own file tools and commands | The `sandbox-exec` profile around its whole process tree (see "ACP agents: Gemini" above), with the same readable exception; `fs/*` checks the same places in AMark. |
+| Claude Code's own `Read`, `Glob`, `Grep` (pre-approved for any path) | Deny rules for every private place, passed as `--settings` (`agent/provider/claude.rs::private_settings`). Checked with Claude Code 2.1.333: also through a symlink, another letter case and a `Grep` from above. This part rests on Claude Code's rule matching. |
 
 Captured pages are read only through the source tools, under the grant below.
 
@@ -374,7 +686,59 @@ Not covered: the user's other files stay readable to the agent anywhere on disk 
 link to a private file (making one takes a shell); a shell the user approves; a tab that becomes
 active between the check and the handler (the agent cannot make a private one active).
 
-Tests: `private_data::tests`, `bridge/readBoundary.test.ts`, `guard::store::tests::nothing_is_proposed_for_amarks_own_files`, `agent::process::tests::args_include_required_flags`.
+Tests: `private_data::tests`, `bridge/readBoundary.test.ts`, `guard::store::tests::nothing_is_proposed_for_amarks_own_files`, `agent::provider::claude::tests::args_include_required_flags`.
+
+### Each agent's own folder is closed to the others (M8 review, R2)
+
+Each agent program keeps its sign-in, settings and conversations in a folder of its own. With
+three agents in one app, one agent's reading tools must not reach another's: seen in review,
+Gemini's own read tool (no card) read `~/.codex/auth.json`, Codex's commands could read
+`~/.gemini`, and Claude Code's pre-approved `Read` could read both.
+
+**The places** (`private_data::agent_homes`; the documented locations and the variables that
+move them):
+
+| Agent | Places |
+| --- | --- |
+| Claude Code | `~/.claude`, `~/.claude.json` (and `.backup`), `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex`, `CODEX_HOME` |
+| Gemini CLI | `~/.gemini`, `$GEMINI_CLI_HOME/.gemini`, and the Google credentials it signs in to Vertex AI with: `~/.config/gcloud/application_default_credentials.json`, the file `GOOGLE_APPLICATION_CREDENTIALS` names |
+
+**One list, three boundaries** (`private_data::closed_to`, handed to every agent as
+`SpawnRequest::private` beside AMark's own data):
+
+| Agent | Closed to it | By |
+| --- | --- | --- |
+| Claude Code | Codex's and Gemini's places; of its own: `~/.claude.json` and `.credentials.json` (its tools have no use for them; its folder otherwise stays open, it keeps skills, plans and memory there) | deny rules for `Read` and `Edit` in `--settings` (as for AMark's data; rests on Claude Code's rule matching) |
+| Codex | Claude's and Gemini's places; its own folder but for `skills`, `shell_snapshots`, `tmp`, `packages` (as before) | `deny` entries of the conversation's permission profile (Seatbelt) |
+| Gemini CLI | Claude's and Codex's places; nothing of its own (the program reads its folder in the very process the sandbox is around) | the `sandbox-exec` profile, reading and writing |
+
+**AMark's own tools reach none of them, whichever agent asks** (`Boundary::for_agents`):
+the document, list, search, git and export tools (`bridge/scope.ts`, the walks of `list_files`
+and `search_files`), the browser panel (no agent navigation to such a `file://` address, no
+page tool on a tab that shows one), the files an ACP agent asks AMark for (`fs/*`), Codex's
+file changes, the read-only tier and the cards. Asked of the file, not the spelling, as for
+AMark's data. The refusal says so in a sentence.
+
+**A chat whose folder lies inside another agent's own folder is not started** with that agent
+(`private_data::folder_open_to`): everything in it would be closed to it. The sentence says
+which folder and to choose another folder or that agent.
+
+Checked: `private_data::tests::every_agents_own_folder_…`, `agent::parity::closed`
+(the list per agent, Claude's `--settings` as the stub receives them), `acp::sandbox::tests`
+(`sandbox-exec`: a file in another agent's folder, a link to it, `~/.claude.json`), the opt-in
+`real_check_…` (`sandbox-exec` and `codex sandbox` 0.172: `cat` of each other agent's sign-in
+file gives "Operation not permitted") and `real_gemini_with_a_scripted_model` (Gemini CLI
+0.72.0: its own `read_file`, without a card, and an allowed `cat` of a stand-in Codex
+`auth.json` both meet the sandbox).
+
+Not covered: the Keychain (on a Mac Claude Code's sign-in is a Keychain item, and Codex and
+Gemini can be set up to use it; an item is read through the system's service by a command such
+as `security`, which is never in the read-only tier and has its elevated card); keys in
+environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` are in every
+agent's environment, as in any program the user starts); cloud credentials that are not an
+agent's own (`~/.aws`, `~/.ssh`); Gemini CLI's own tools can read its own folder; a command the
+user allows runs with the user's rights under Claude Code (no sandbox) and can read anything.
 
 ## Captured pages (M5c source trail)
 
@@ -440,9 +804,9 @@ unusual; **medium** = needs a further condition or gives a limited gain; **low**
 | 7 | Low | **The app's webview had no navigation policy.** Nothing found that navigates it, but a page loaded there would have the `main` label. | Fixed | `window.rs::main_may_load` on navigation (frames included); new-window requests are refused and web / mail links go to the default browser | `window::tests::the_apps_webview_loads_only_the_app`; real app (section E) |
 | 8 | Low | **Verification hooks in release builds.** `AMARK_EVAL` evaluated a script file in the app's webview (with IPC), `AMARK_SNAPSHOT`, `AMARK_SMOKE_CHILD` and `AMARK_AGENT_LOG` (the whole conversation to a file) worked in every build. | Fixed | `#[cfg(debug_assertions)]` in `window.rs`, `snapshot.rs`, `agent/manager.rs` (`AMARK_BROWSER_SCRIPT`, `AMARK_MCP_INFO` and `AMARK_APPROVAL_TIMEOUT_SECS` already were) | Compile-time (`cargo clippy --release --lib`) |
 | 9 | Low | **The local servers did not look at `Host` / `Origin`.** The bearer token already stops a web page (it cannot know it, and `rmcp` checks `Host` for `/mcp`); the CLI endpoint had no such check. | Fixed | `mcp/auth.rs::refuse_non_local` + `local_only` middleware on both routers, in front of the token check | `mcp::auth::tests::only_local_non_browser_requests_pass`; real app (sections A, D) |
-| 10 | Low | **MCP config folder in the temp directory.** `amark-<pid>` under `$TMPDIR` (per user on macOS, `/tmp` if unset): an existing folder or link under that name was used as it was. | Fixed | `agent/process.rs::private_dir`: a real directory, owned by this user, 0700; files created `O_EXCL | O_NOFOLLOW` 0600; the stale-folder cleanup does not follow links | `agent::process::tests::mcp_config_folder_must_be_a_real_private_folder` |
+| 10 | Low | **MCP config folder in the temp directory.** `amark-<pid>` under `$TMPDIR` (per user on macOS, `/tmp` if unset): an existing folder or link under that name was used as it was. | Fixed | `agent/provider/child.rs::private_dir`: a real directory, owned by this user, 0700; files created `O_EXCL | O_NOFOLLOW` 0600; the stale-folder cleanup does not follow links | `agent::provider::claude::tests::mcp_config_folder_must_be_a_real_private_folder` |
 | 11 | Low | **Database and app data folder were created with the default mode** (0644 / 0755; `~/Library/Application Support` is 0700 itself). Versions, chat transcripts and the trust flags are in it. | Fixed | `db/mod.rs::open`: folder 0700, database 0600 (also for an existing install) | `db::tests::the_database_and_its_folder_are_owner_only` |
-| 12 | Low | **AMark's own environment variables reached the agent process**, among them `AMARK_MCP_INFO` (debug builds: the path of a file with a server token) and the other verification hooks. Seen in the real-app run. | Fixed | `agent/process.rs::withheld_env`, applied in `agent/manager.rs::spawn` (the three variables the `amark` command reads stay) | `agent::process::tests::amarks_own_variables_do_not_reach_the_agent` |
+| 12 | Low | **AMark's own environment variables reached the agent process**, among them `AMARK_MCP_INFO` (debug builds: the path of a file with a server token) and the other verification hooks. Seen in the real-app run. | Fixed | `agent/provider/child.rs::withheld_env`, applied in `child::command` (the three variables the `amark` command reads stay) | `agent::provider::child::tests::amarks_own_variables_do_not_reach_the_agent` |
 | 13 | Low | **Dependencies.** `cargo audit`: six advisories for `zip` 4.6.1 (archive extraction, AES; AMark only rewrites the `.docx` it just made). `pnpm audit`: `katex` < 0.18.2 below `micromark-extension-math` (GHSA-238p-pmpm-9mq7, low; that copy is never run). | Fixed | `zip` 9; pnpm override `micromark-extension-math>katex` to 0.19 | `cargo audit`: no vulnerabilities, four "unmaintained" notices (`chrono`; `zbus_names`, `zvariant`, `zvariant_derive` are Linux-only dependencies of Tauri's dialog plugin). `pnpm audit`: none |
 | 14 | High | **A browser approval could run in another tab than its card named** (M6 review). The tab of a call without `tab` was kept in a table keyed by tool + input for 15 minutes, while the card can be answered for 12 hours: a late answer ran the call in whatever tab was active then. Two chats asking for the same call replaced each other's entry. | Fixed | The tab (and the site it showed) is settled when the approval is asked for, shown on the card and carried by that approval itself: `agent/approvals.rs` (`Target`, `Grant.target`, `take_grant` returns it), `browser/mod.rs::approval_target` (replaces the pin table), `agent/manager.rs::request_approval`, `mcp/mod.rs` (`Access.target`, checked in `dispatch`). No timer is involved. A closed tab, or a tab that has moved to another site (unless the call itself loads a new address), fails the call with a message; it never runs elsewhere. "Always this session" for a browser call is for that tab and site. | `agent::approvals`: `two_chats_with_the_same_request_each_keep_the_tab_of_their_own_card`, `an_approved_call_runs_only_where_its_card_said`, `a_standing_rule_is_for_the_tab_and_site_of_the_card`, `a_card_may_be_answered_as_late_as_it_can_be_shown`; `browser::tests::an_approval_is_for_the_tab_that_was_active_when_it_was_asked_for`; real app (STATUS, "Review fixes (M6, security)") |
 | 15 | High | **Browser tool results disclosed the address of a popup in a tab the agent may not read** (M6 review). Events were sentences in one log for the whole browser ("tab 2 opened a new tab 3: <full URL>"), every action result carried all of them since it started, and the redaction of finding 2 did not look at them. Same class, found in the audit of the other result fields: `browser_get_state` named the file, path and source host of downloads from such tabs (a residual risk until now). | Fixed | `browser/mod.rs`: structured `Event` (tab, site, description without anything a page chose, `detail`, `new_tab`, `url`); `events_since(mark, tab)` returns only the events of the operation's tab and of tabs it opened; downloads remember the site of their tab. `mcp/policy.rs::redact_pages` now also covers `events` and `downloads` (an entry in an unknown shape is dropped). | `browser::tests::a_result_gets_the_events_of_its_own_tab_and_of_the_tabs_it_opened`, `events_always_name_a_site`; `mcp::policy::tests::events_and_downloads_say_only_the_site_of_pages_the_agent_may_not_read`; real app |
@@ -454,7 +818,7 @@ unusual; **medium** = needs a further condition or gives a limited gain; **low**
 | Raw HTML, `javascript:` links, SVG, Mermaid, KaTeX, chat Markdown in the app's webview | See "The app's own webview" above. Milkdown's link mark keeps only safe schemes (`sanitizeLinkHref`), a click in the editor does not navigate, Mod-click follows only anchors and Markdown files. |
 | Token comparison | Fixed-time comparison against every issued token; tokens are 64 hex characters from two v4 UUIDs. |
 | Request sizes | `rmcp` limits the body of `/mcp`; the CLI routes use axum's 2 MB default. Both are behind the token. |
-| The `claude` process environment | Inherits the user's environment minus `CLAUDECODE` and AMark's own variables (finding 12); AMark puts no secret there. The token is in the 0600 config file given as `--mcp-config`, revoked when the process exits. |
+| The agent process environment | Inherits the user's environment minus `CLAUDECODE` and AMark's own variables (finding 12); AMark puts no secret there. The token is in the 0600 config file given as `--mcp-config`, revoked when the process exits. |
 | Approval cards | The card says in words what the call does and keeps the complete input behind "Details"; "allow" returns that same input (`updatedInput`); grants for AMark's own tools are single use, 120 s from the answer, keyed by session + tool + canonical input, and carry the tab a browser call was approved for (finding 14). What else an answer gives: "what an approval card may give" above. |
 | Remote image fetch (SSRF) | Review fixes M4; rebinding is closed by pinning the connection to the checked addresses. |
 | Downloads, popups, permissions, HTTP sign-in, file pickers, user activation | M6 S3. A page-initiated `mailto:` / `tel:` navigation is handed to the system without a click (it can open a compose window, not send). |
@@ -541,12 +905,62 @@ sidebar banner and says that git can run programs configured in the repository.
 | 7 | Medium | Deleting a re-check capture could show a changed quote as verified. | Fixed | per-quote results in `check.json`; `check.rs::citation_status`, `sources/status.ts` | `sources::model::check::tests`, `sources/status.test.ts`; real app |
 | 9 | Medium | A visually empty page was captured from `textContent`: hidden text could back a verified citation. | Fixed | `browser/agent.js::shownText` | `browser/agent.test.ts`; real app (WebKit) |
 
+## Findings of the M8 security round (more agents)
+
+Checked against the code, the real `codex` 0.172 (a scratch `CODEX_HOME` whose `auth.json` links
+to the user's, only read) and a scratch-installed Gemini CLI 0.72.0 with a scripted model.
+
+| # | Severity | Finding | Status | Fix | Regression test |
+| --- | --- | --- | --- | --- | --- |
+| S1 | High | Gemini: the user's allow rules, `tools.allowed` or `yolo` let any command (`touch x`) and page fetch run without a request to AMark; a write still met AMark's `fs/*` check. | Fixed | AMark's rules in the admin tier (`--admin-policy`); no start without them | `provider::gemini::tests` (rules, arguments), `parity::gemini` (argv, stub reads the rules), opt-in `real_gemini_with_a_scripted_model` with such a home |
+| S2 | High | Codex: an entry under the fixed profile name `amark` in the user's or a trusted project's `config.toml` reopened a file inside AMark's denied data. | Fixed | profile name new per conversation, checked in the answer | `codex::setup::tests`, `parity::codex::tests::a_conversation_set_up_otherwise_…`; `codex sandbox` |
+| S3 | Medium | Codex (`on-request`) ran any command in its read-only sandbox unasked, and Gemini its own list (`cat`, `grep`, chains): wider than AMark's tier, and not the same as Claude. | Fixed | Codex `untrusted`; Gemini's shell rule; the tier decides for all (and runs without a card) | `parity::scenarios::shell_read_only_tier_and_an_elevated_command`, opt-in real Codex and Gemini tests |
+| S4 | Medium | `.codex` was not a protected name, and `.env` (loaded by Gemini) was an ordinary file: an agent could write its next start's rules, hooks or model address under a turn-long write permission. | Fixed | `fsutil::SETTINGS_FOLDERS`, `cards::warning` | `cards::tests::settings_folders_are_known_…` |
+| S5 | Medium | A pre-commit `amark check` run by Codex or Gemini could not read the approval store and refused every approved change (closed, but the feature was unusable). | Fixed (replaced by R3's copy per chat) | three store folders readable, nothing writable | `codex::setup::tests`, `acp::sandbox::tests`; real sandboxes with the real CLI |
+| S6 | Low | The user's own `mcp_servers.amark` made Codex refuse the conversation with words about its configuration. | Fixed (a sentence) | `setup::OWN_SERVER` | `parity::codex::tests` |
+| S7 | Low | The note added to Codex's turn after a refusal could carry line breaks and unbounded text from a file name the agent chose. | Fixed | `codex::steer_note` | `codex::tests::a_note_to_the_model_…` |
+| S8 | Info | A web search asked for Claude and Gemini's stub, not for Codex or the real Gemini. | Fixed (no card for any) | `cards::web_search` in `request_approval` | `parity::scenarios::a_web_search_runs_without_a_card`, `cards::tests` |
+
+Looked at and left as it is: user allow rules of Codex (they do not leave the sandbox, see "Codex
+(M8 P2)", *Not covered*); a card whose client dropped the request without cancelling (see
+*Consent paths*); a hard link
+to a private file made before the agent started is readable (making one inside the sandbox is
+refused); Gemini's 10-minute limit for one MCP call cannot be raised through ACP. (A link
+swapped between a write's card and the write was left open here and is closed since: R4 below.
+S5's three readable folders of the shared store are replaced by a copy per chat: R3 below.)
+
+## Findings of the M8 review (security)
+
+An independent review of the M8 code. Each finding was confirmed with a failing test before the
+fix (R2 and R3 with the real sandboxes), all six are fixed. Checked with the real `codex` 0.172
+(`codex sandbox`, and one conversation through the provider), a scratch-installed Gemini CLI
+0.72.0 with a scripted model, and the real `amark` command line tool.
+
+| # | Severity | Finding | Status | Fix | Regression test |
+| --- | --- | --- | --- | --- | --- |
+| R1 | High | Codex: a command's shell wrapper was recognised by the program's name alone and taken off before the read-only tier judged the rest, so `./sh -c 'ls -a'` ran a file of the project named `sh` without a card. | Fixed | only `/bin/sh`, `/bin/bash`, `/bin/zsh`, by exact path; else the whole line is judged and shown | `codex::events::tests::the_shell_wrapper_…`, `codex::requests::tests::a_command_approval_…`; real Codex conversation (`ls` behind `/bin/zsh -lc` still without a card) |
+| R2 | High | Each agent's boundary closed AMark's data but not the other agents' own folders: Gemini's read tool (no card) read `~/.codex/auth.json`, Codex's commands `~/.gemini`, Claude's `Read` both; AMark's own reading tools and `fs/*` reached all three. | Fixed | one list of the agents' places; closed in Claude's deny rules, Codex's profile, the ACP sandbox and AMark's own tools ("Each agent's own folder is closed to the others") | `private_data::tests`, `parity::closed`, `acp::sandbox::tests`; real `sandbox-exec`, `codex sandbox`, real Gemini |
+| R3 | High | The exception for `amark check` made the whole shared approval store readable in both sandboxes: approved text and paths of every project, to every program the agent started. | Fixed | the shared store is closed; a copy per chat with the records of its project only, named to the agent's process ("What a pre-commit check needs") | `guard::store::tests::a_chats_view_…`, `only_a_view_amark_made_…`, `parity::closed::every_agents_process_…`, `codex::setup::tests`; opt-in `real_check_…` with the real CLI in both real sandboxes |
+| R4 | High | ACP: an approved write was held to its path and text only. A link swapped while the card waited carried the approved text to a file outside the folder, under a card that had said "inside" (the later write asked about AMark's data and the edit policy, not about folder and settings scope). The same window existed for Claude Code and Codex between card and answer. | Fixed | the approval is bound to the resolved file and what the card said; checked when the answer is given (all agents) and when AMark writes (ACP), written without following a new link | `parity::gemini::a_link_swapped_…`, `parity::closed::an_allowed_change_does_not_follow_a_link_…` (three stubs), `acp::files::tests::a_write_goes_to_the_file_…` |
+| R5 | Medium | Protected settings folders were looked for only below the chat's folder: a chat opened in a project's `.codex` made `config.toml` ordinary, and a turn-long permission covered it. | Fixed | the whole resolved destination is looked at | `cards::tests::a_chat_opened_inside_a_settings_folder_…` |
+| R6 | Medium | Gemini: `--extensions` and `--allowed-mcp-server-names` were left out silently when `--help` did not list them, and the check of a newer version did not require them. | Fixed | both required like `--admin-policy`, at the check and at every start, flags matched by exact name | `provider::gemini::tests`, `parity::gemini::a_gemini_without_the_isolation_flags_…`; real `gemini --help` 0.72.0 |
+
+Left open after this round: see "Not covered" under "Each agent's own folder is closed to the
+others" (Keychain, keys in the environment, Gemini's own folder to its own tools) and under
+"What a pre-commit check needs". Claude Code's part of R2 rests on its deny-rule matching and
+was run against the stub only (a real `claude` run would write into `~/.claude`).
+
 ## How to check
 
 - `pnpm typecheck && pnpm lint && pnpm test`
 - `cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test` (set `AMARK_PANDOC`
   for the export tests)
 - `cargo audit` (in `src-tauri`), `pnpm audit`
+- The real agents (opt-in, in `src-tauri`): `AMARK_REAL_GEMINI=<gemini> cargo test real_gemini --
+  --ignored` (no account: a scripted model) and `AMARK_REAL_CODEX_HOME=<scratch folder with a
+  link to auth.json> cargo test real_codex -- --ignored` (one turn on the account); the real
+  `amark` tool in both real sandboxes, no account: `AMARK_REAL_CLI=<target>/debug/amark-cli
+  AMARK_REAL_CODEX=<codex> cargo test real_check -- --ignored --nocapture`.
 - Real app: a driver script, local test pages and a stand-in `claude` (kept on the build machine, not in
   the repository); see "M6 Security" in `docs/DEVLOG.md`. Findings 14 and 15 had a second run (two
   chats, tab switches, a closed tab, a concurrent popup).

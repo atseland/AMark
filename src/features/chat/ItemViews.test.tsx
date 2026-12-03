@@ -154,6 +154,14 @@ describe("answered cards fold into their rows", () => {
     expect(out).toContain("Not run: nobody answered in time");
     expect(out).not.toContain("approve-once");
   });
+  it("leaves a refused card where it came, and folds an answered one into its row", () => {
+    // The rule the parity suite's transcript mirrors (`as_shown` / `folded` in parity/scenarios.rs).
+    const blocked = approval({ id: 1, name: "Edit", toolUseId: "t", status: "blocked", text: "refused" });
+    const el = plain([blocked, tool({ id: 2, status: "error", isError: true }), approval({ id: 3, toolUseId: "t", status: "denied" })]);
+    const shown = [...el.querySelectorAll('[data-status="blocked"], [data-testid="chat-tool"]')].map((e) => e.getAttribute("data-testid"));
+    expect(shown).toEqual(["chat-approval", "chat-tool"]);
+    expect(el.querySelector('[data-testid="chat-tool"]')!.textContent).toContain("Denied by you");
+  });
   it("shows a refused call with a short reason and the full one folded away", () => {
     const reason = "CLAUDE.md is a protected file (mode: propose in .amark/policy.toml): it must not be changed with the Edit tool. Propose the change instead.";
     const out = html([{ id: 1, kind: "approval", name: "Edit", status: "blocked", input: {}, text: reason }]);

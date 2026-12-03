@@ -766,7 +766,8 @@ fn cmd_check(args: &[String]) -> i32 {
         }
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match guard::check::check(&cwd, o.flags.contains_key("staged"), &Store::default_store()) {
+    // Run by an agent AMark started: that chat's own copy of the records (`store::VIEW_ENV`).
+    match guard::check::check(&cwd, o.flags.contains_key("staged"), &Store::for_check()) {
         Ok(r) if r.violations.is_empty() => {
             if o.flags.contains_key("json") {
                 println!("{}", json!({"schema": "amark.check/1", "ok": true, "checked": r.checked, "violations": []}));

@@ -17,9 +17,9 @@ flowchart LR
   main["main webview (React)<br/>the only one with IPC"] <--> core
   tabs["browser tabs<br/>one native WKWebView each, no IPC"]
   core -- "agent.js, native events" --> tabs
-  claude["claude CLI<br/>one process per chat"]
-  core <-- "stream-json on stdin / stdout" --> claude
-  claude -- "MCP over HTTP" --> mcp
+  agent["agent CLI: Claude Code, Codex or Gemini<br/>one process per chat"]
+  core <-- "stream-json / app-server JSON-RPC / ACP<br/>on stdin / stdout" --> agent
+  agent -- "MCP over HTTP" --> mcp
   mcp <-- "UI bridge events" --> main
   mcp --> tabs
   amark["amark command line"] --> cliep
@@ -121,11 +121,19 @@ them while the app is closed.
 
 ## Agent path
 
-**The process** (`src-tauri/src/agent/`). Each chat runs the user's own `claude` as one long-lived
-process speaking stream-json (`process.rs` builds the arguments, `parser.rs` and `items.rs` turn
-output into chat items, `turn.rs` is the turn state machine). The working directory is the folder
-the chat was started in. Tools come from AMark's MCP server (`--strict-mcp-config`); the
-configuration, with a token of its own per process, is written to a private per-run folder.
+**The process** (`src-tauri/src/agent/`). Each chat runs the user's own agent as one long-lived
+process, through a **provider** (`provider/mod.rs` states what one must guarantee). There are three:
+Claude Code (`provider/claude.rs`, stream-json read by `parser.rs`), Codex (`provider/codex/`,
+`codex app-server` JSON-RPC) and Gemini CLI (`provider/gemini.rs` on a generic Agent Client
+Protocol client in `provider/acp/`, run under `sandbox-exec`). `provider/version.rs` decides which
+agent versions run (the tested one; a newer one after a protocol check; never an older one). A
+provider reports the shared `Parsed` events, and everything after
+that is the same for all: `items.rs` (chat items), `store.rs`, `turn.rs` (the turn state machine),
+the chat panel. `provider/child.rs` starts the process (own process group, clean environment, a
+token of its own per process in a private per-run folder); the working directory is the folder the
+chat was started in. Tools come from AMark's MCP server. A chat keeps its agent
+(`agent_sessions.provider`). `host.rs` is what the agent code and the MCP server need from the app,
+so that tests can run them without a window.
 
 **The MCP server** (`src-tauri/src/mcp/`) is streamable HTTP on `127.0.0.1` with a random port.
 Requests with an `Origin` header or a foreign `Host` are refused before the token is looked at
@@ -134,9 +142,12 @@ with a policy (read-only, automatic, ask, navigation, image source) and a route:
 source trail, the approval prompt, or the **UI bridge** (`mcp/bridge.rs` ↔ `src/bridge/index.ts`),
 which forwards a call to the frontend and waits for the answer.
 
-**Approvals.** Claude Code asks through `--permission-prompt-tool`; the server also checks on
-dispatch (`mcp::authorize`), so a client that skips the question gets the card rather than the
-action. What a card says and what an answer grants are decided in Rust (`agent/cards.rs`,
+**Approvals.** A chat has one of two consent paths (`agent_sessions.consent_path`). Claude Code
+asks through `--permission-prompt-tool` (`permission_hook`); the server also checks on dispatch
+(`mcp::authorize`), so a client that skips the question gets the card rather than the action. An
+agent without such a hook (`server_side`) is asked about by that same check, when the call arrives,
+and asks for its own tools through `SessionLink::approve`; both end in
+`AgentManager::request_approval`. What a card says and what an answer grants are decided in Rust (`agent/cards.rs`,
 `approvals.rs`, `shell.rs` for the narrow read-only command tier). For browser actions the approval
 is bound to the element the card described and checked again right before the call runs.
 
@@ -147,7 +158,13 @@ which (`automation.rs`, `input.rs`, `events.rs`).
 
 **Read boundary.** Tabs share cookies, so reading a page is granted per site and per chat
 (`mcp/policy.rs`), and AMark's own data is closed to every tool that takes a path
-(`src-tauri/src/private_data.rs`, plus deny rules passed to Claude's own file tools).
+(`src-tauri/src/private_data.rs`, plus deny rules passed to Claude's own file tools). The same
+list, with the other agents' homes and sign-in files, is denied to Codex through its permission
+profile and to Gemini through its sandbox profile.
+
+**Parity.** The author's rule for M8: the experience does not change with the agent.
+`src-tauri/src/agent/parity/` runs the same scenarios against a stub of each agent and compares the
+chat items, cards and outcomes with one set of golden transcripts.
 
 **Write scope.** Pre-allowed document tools only change Markdown and text documents in the open
 folder or in tabs the user opened, never tool configuration folders (`src/bridge/scope.ts`). The
@@ -197,6 +214,10 @@ HTML output, and PDF goes through typst. Neither tool is bundled.
 
 - **Unit and component tests**: vitest with jsdom (`src/**/*.test.ts(x)`), including the real
   Milkdown pipeline for round trips and decorations; `cargo test` for the Rust side.
+- **Agent parity** (`src-tauri/src/agent/parity/`): scripted scenarios run against a stub of each
+  agent (a real process speaking its protocol and calling the real MCP server) and must give the
+  same chat items, cards and outcomes (`golden/*.json`); the two consent paths are compared call by
+  call. Needs `python3`.
 - **Property tests**: marker parsing, the fidelity round trip and review operations
   (`*.property.test.ts`); quote matching and citation parsing with `proptest`.
 - **Shared fixtures** keep the TypeScript and Rust grammars in step (markers and citations, above).

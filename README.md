@@ -60,10 +60,13 @@ the agent, so that no model or account was involved.
 - Comments and replies kept in the file as HTML comments (`<!--amark: ...-->`).
 
 **Agents**
-- A chat panel that runs your own `claude` CLI. The agent can work with documents, comments, review,
-  versions, git and the browser panel through a local MCP server.
-- Reading, and visible edits to documents you are working with, run without a question. Shell
-  commands, other file writes, clicks and typing in web pages and accepting changes ask first.
+- A chat panel that runs your own coding agent: **Claude Code**, **Codex** or **Gemini CLI**
+  (experimental). Whichever you choose, the chat, the approval cards, the tools and the rules are
+  the same. The agent can work with documents, comments, review, versions, git and the browser
+  panel through a local MCP server.
+- Reading, read-only commands inside the open folder, web searches and visible edits to documents
+  you are working with run without a question. Other shell commands, other file writes, clicks
+  and typing in web pages and accepting changes ask first.
 - Per-file edit modes (`direct`, `audit`, `propose`, `comment`), proposals you approve by clicking,
   and a Claude Code hook and git pre-commit check for agents working outside AMark.
 
@@ -87,10 +90,16 @@ the agent, so that no model or account was involved.
 
 Requirements:
 - macOS 12 or later.
-- For the agent features: a locally installed [`claude` CLI](https://docs.claude.com/en/docs/claude-code),
-  signed in with your own account (`claude auth login`). AMark ships no model and no API key; the
-  chat runs on your machine under your Claude Code login. If AMark cannot find the binary, set its
-  path in **Settings > Tools**. Everything else works without it.
+- For the agent features, at least one of these, installed locally and signed in with your own
+  account:
+  - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude auth login`),
+  - [Codex CLI](https://developers.openai.com/codex) (`codex login`; tested with 0.172),
+  - [Gemini CLI](https://geminicli.com) (run `gemini` once to sign in, or set `GEMINI_API_KEY`;
+    tested with 0.72; experimental).
+
+  AMark ships no model and no API key and never handles your credentials; the chat runs on your
+  machine under your own login. If AMark cannot find a binary, set its path in **Settings > Tools**.
+  Everything else works without them.
 - Optional: `brew install pandoc typst` for export, and `git` for the git features.
 
 ## Build from source
@@ -189,6 +198,8 @@ amark --help                           # everything else (versions, show, cp, mv
 ```
 
 Agents outside AMark can use the same functions over MCP: `claude mcp add amark -- amark mcp`.
+(For Codex, give the entry another name than `amark`, e.g. `amark-cli`: AMark's own chats use that
+name for their connection.)
 
 ## Security model
 
@@ -206,7 +217,9 @@ AMark assumes that web pages are hostile and that an agent which has read one ma
 
 Not defended against: another process running as you, a shell command you approve, git
 configuration in a repository you chose to trust, or the `trusted` browser setting, which turns the
-navigation and page-read questions off. The agent can also read your other files, as `claude` does.
+navigation and page-read questions off. Claude Code can also read your other files, as it does
+outside AMark; Codex and Gemini run in a sandbox where AMark's data and the other agents' sign-ins
+are closed.
 The full threat model is in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Architecture

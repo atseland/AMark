@@ -9,6 +9,7 @@
 //! case, another Unicode form or a firmlink (`/System/Volumes/Data/...`) is the same folder. A path
 //! that cannot be judged counts as private. Hard links are not seen: making one takes a shell.
 
+use crate::agent::provider::ProviderId;
 use crate::fsutil::lexical_clean;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -82,6 +83,16 @@ impl Boundary {
         Boundary::new(&places(), &std::env::temp_dir())
     }
 
+    /// What no agent reaches through AMark: AMark's own data ([`Boundary::current`]) and the
+    /// folders where the agent programs keep their sign-in and settings ([`agent_homes`]),
+    /// whichever agent asks. Used by AMark's own tools (documents, lists, searches, pages), the
+    /// files an ACP agent asks AMark for, Codex's file changes and the cards.
+    pub fn for_agents() -> Boundary {
+        let mut all = places();
+        all.extend(agent_homes().into_iter().flat_map(|h| h.places));
+        Boundary::new(&all, &std::env::temp_dir())
+    }
+
     fn token_folder(&self, p: &Path) -> bool {
         let named = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().starts_with("amark-"));
         named && self.temp.is_some() && p.parent().and_then(identity) == self.temp && p.join(MCP_MARKER).exists()
@@ -150,14 +161,14 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Is the page at `url` a file of AMark's own data?
+/// Is the page at `url` a file of AMark's own data, or of an agent's own folder?
 pub fn is_private_page(url: &str) -> bool {
-    url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) && tauri::Url::parse(url).map_or(true, |u| Boundary::current().covers(u.as_str()))
+    url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) && tauri::Url::parse(url).map_or(true, |u| Boundary::for_agents().covers(u.as_str()))
 }
 
 /// Every private place of this machine and this run.
 pub fn places() -> Vec<PathBuf> {
-    let mut places = vec![crate::guard::data_dir(), crate::agent::process::config_dir()];
+    let mut places = vec![crate::guard::data_dir(), crate::agent::provider::child::config_dir()];
     let library = crate::tools::home_dir().join("Library");
     // The browser panel's cookies, storage and caches (by bundle id, and by name when unbundled).
     for name in [crate::APP_DIR_NAME, env!("CARGO_PKG_NAME")] {
@@ -175,10 +186,95 @@ pub fn places() -> Vec<PathBuf> {
     places
 }
 
-/// For the agent's tools in the frontend (`bridge/scope.ts`): which of these paths are private.
+/// Where one agent program keeps its sign-in, settings and conversations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentHome {
+    pub agent: ProviderId,
+    /// As the user knows the program.
+    pub product: &'static str,
+    /// Its folders and files: closed to the other agents and to AMark's own tools.
+    pub places: Vec<PathBuf>,
+    /// The files in them that hold the sign-in itself, where the program does not need its own
+    /// tools to read them: closed to the agent's own tools as well.
+    pub secrets: Vec<PathBuf>,
+}
+
+/// The agents' own places for a home folder and an environment (the documented locations of
+/// Claude Code, Codex and Gemini CLI, and the variables that move them).
+///
+/// - Claude Code: `~/.claude`, `~/.claude.json` (and its backup), `CLAUDE_CONFIG_DIR`. On a Mac
+///   the sign-in is in the Keychain; elsewhere in `.credentials.json` of that folder.
+/// - Codex: `~/.codex` (`auth.json`, `config.toml`), `CODEX_HOME`.
+/// - Gemini CLI: `~/.gemini` (`oauth_creds.json`, `settings.json`, `.env`), the same under
+///   `GEMINI_CLI_HOME`, and the Google credentials it signs in to Vertex AI with: gcloud's
+///   `application_default_credentials.json` and the file `GOOGLE_APPLICATION_CREDENTIALS` names.
+///
+/// Not files, so not here: the Keychain (an item is read through the system's service, by a
+/// command the user would have to allow) and keys in environment variables.
+pub fn agent_homes_in(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<AgentHome> {
+    let moved = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute());
+    let unique = |list: Vec<PathBuf>| {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for p in list {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    };
+    let mut claude = vec![home.join(".claude"), home.join(".claude.json"), home.join(".claude.json.backup")];
+    claude.extend(moved("CLAUDE_CONFIG_DIR"));
+    let mut claude_secrets = vec![home.join(".claude.json"), home.join(".claude.json.backup"), home.join(".claude/.credentials.json")];
+    claude_secrets.extend(moved("CLAUDE_CONFIG_DIR").into_iter().flat_map(|d| [d.join(".credentials.json"), d.join(".claude.json")]));
+    let mut codex = vec![home.join(".codex")];
+    codex.extend(moved("CODEX_HOME"));
+    let mut gemini = vec![home.join(".gemini"), home.join(".config/gcloud/application_default_credentials.json")];
+    gemini.extend(moved("GEMINI_CLI_HOME").map(|d| d.join(".gemini")));
+    gemini.extend(moved("GOOGLE_APPLICATION_CREDENTIALS"));
+    vec![
+        AgentHome { agent: ProviderId::Claude, product: "Claude Code", places: unique(claude), secrets: unique(claude_secrets) },
+        // Codex's own folder is closed to its commands by its permission profile (`codex::setup`).
+        AgentHome { agent: ProviderId::Codex, product: "Codex", places: unique(codex), secrets: vec![] },
+        // Gemini CLI reads its folder in the process the sandbox is around: nothing of its own
+        // can be closed to it.
+        AgentHome { agent: ProviderId::Gemini, product: "Gemini CLI", places: unique(gemini), secrets: vec![] },
+    ]
+}
+
+/// [`agent_homes_in`] for this user and this run.
+pub fn agent_homes() -> Vec<AgentHome> {
+    agent_homes_in(&crate::tools::home_dir(), &|name| std::env::var_os(name))
+}
+
+/// What is closed to the agent `to` beside AMark's own data: every other agent's places, and its
+/// own sign-in files. The same list goes into each agent's own boundary: Claude Code's deny
+/// rules, Codex's permission profile, the sandbox around an ACP agent.
+pub fn closed_to(to: ProviderId, homes: &[AgentHome]) -> Vec<PathBuf> {
+    homes.iter().flat_map(|h| if h.agent == to { h.secrets.clone() } else { h.places.clone() }).collect()
+}
+
+/// A chat whose folder lies inside another agent's own folder cannot run: everything in it is
+/// closed to this agent. `Err`: the sentence for the user.
+pub fn folder_open_to(to: ProviderId, cwd: &Path, homes: &[AgentHome]) -> Result<(), String> {
+    let asking = homes.iter().find(|h| h.agent == to).map_or("this agent", |h| h.product);
+    for other in homes.iter().filter(|h| h.agent != to) {
+        if Boundary::new(&other.places, Path::new("")).covers_path(cwd) {
+            return Err(format!(
+                "This chat's folder is inside {}'s own folder ({}), where it keeps its sign-in and settings. AMark closes that folder to other agents, so {asking} cannot work there. Choose another folder for the chat, or use {} for this one.",
+                other.product,
+                other.places.iter().find(|p| Boundary::new(std::slice::from_ref(p), Path::new("")).covers_path(cwd)).unwrap_or(&other.places[0]).display(),
+                other.product
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// For the agent's tools in the frontend (`bridge/scope.ts`): which of these paths are closed
+/// to them (AMark's own data, an agent's own folder).
 #[tauri::command]
 pub async fn private_paths(paths: Vec<String>) -> Vec<bool> {
-    let boundary = Boundary::current();
+    let boundary = Boundary::for_agents();
     paths.iter().map(|p| boundary.covers(p)).collect()
 }
 
@@ -265,11 +361,66 @@ mod tests {
         assert!(!b.is_place(&root.join("project")));
     }
 
+    /// Review fixes M8, R2.
+    #[test]
+    fn every_agents_own_folder_is_closed_to_the_others_and_to_amarks_tools() {
+        let d = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(d.path()).unwrap();
+        for dir in [".claude", ".codex", ".gemini", "moved/codex", "moved/gem/.gemini", "keys", "project"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        let env = |name: &str| match name {
+            "CODEX_HOME" => Some(home.join("moved/codex").into_os_string()),
+            "GEMINI_CLI_HOME" => Some(home.join("moved/gem").into_os_string()),
+            "GOOGLE_APPLICATION_CREDENTIALS" => Some(home.join("keys/sa.json").into_os_string()),
+            "CLAUDE_CONFIG_DIR" => Some(OsString::from("relative/ignored")),
+            _ => None,
+        };
+        let homes = agent_homes_in(&home, &env);
+        let of = |id: ProviderId| closed_to(id, &homes);
+        let claude = [home.join(".claude"), home.join(".claude.json")];
+        let codex = [home.join(".codex"), home.join("moved/codex")];
+        let gemini = [home.join(".gemini"), home.join("moved/gem/.gemini"), home.join("keys/sa.json"), home.join(".config/gcloud/application_default_credentials.json")];
+        for (id, closed, open) in [
+            (ProviderId::Claude, [&codex[..], &gemini[..]].concat(), vec![home.join(".claude")]),
+            (ProviderId::Codex, [&claude[..], &gemini[..]].concat(), codex.to_vec()),
+            (ProviderId::Gemini, [&claude[..], &codex[..]].concat(), gemini.to_vec()),
+        ] {
+            let list = of(id);
+            for p in closed {
+                assert!(list.contains(&p), "{id:?}: {p:?} is open");
+            }
+            for p in open {
+                assert!(!list.contains(&p), "{id:?}: its own {p:?} is closed");
+            }
+        }
+        // Claude Code's own tools have no use for the files that hold its sign-in.
+        assert!(of(ProviderId::Claude).contains(&home.join(".claude.json")) && of(ProviderId::Claude).contains(&home.join(".claude/.credentials.json")));
+        // AMark's own tools reach none of them, by any spelling.
+        let all: Vec<PathBuf> = homes.iter().flat_map(|h| h.places.clone()).collect();
+        let b = Boundary::new(&all, &home.join("tmp"));
+        std::os::unix::fs::symlink(home.join(".codex"), home.join("project/conf")).unwrap();
+        for p in [".codex/auth.json", ".CODEX/auth.json", ".claude/settings.json", ".claude.json", ".gemini/oauth_creds.json", "moved/codex/auth.json", "keys/sa.json", "project/conf/auth.json"] {
+            assert!(b.covers(&s(&home.join(p))), "{p}");
+        }
+        for p in ["project/a.md", ".codexrc", ".claude.json.d/x", "keys/other.json", ".config/gcloud/configurations/config_default"] {
+            assert!(!b.covers(&s(&home.join(p))), "{p}");
+        }
+        assert!(b.is_place(&home.join(".codex")) && b.is_place(&home.join(".gemini")) && !b.is_place(&home.join("project")));
+        // A chat inside another agent's folder does not start; inside its own it does.
+        let said = folder_open_to(ProviderId::Gemini, &home.join(".codex/worktrees/x"), &homes).unwrap_err();
+        assert!(said.contains("Codex") && said.contains("Gemini CLI") && said.contains(".codex"), "{said}");
+        assert!(folder_open_to(ProviderId::Codex, &home.join("project/conf"), &homes).is_ok());
+        assert!(folder_open_to(ProviderId::Claude, &home.join("project/conf"), &homes).is_err(), "through a link");
+        assert!(folder_open_to(ProviderId::Claude, &home.join(".claude/worktrees/x"), &homes).is_ok());
+        assert!(folder_open_to(ProviderId::Gemini, &home.join("project"), &homes).is_ok());
+    }
+
     #[test]
     fn the_real_places_include_the_data_folder_and_the_token_files() {
         let all = places();
         assert!(all.contains(&crate::guard::data_dir()));
-        assert!(all.contains(&crate::agent::process::config_dir()));
+        assert!(all.contains(&crate::agent::provider::child::config_dir()));
         let real = Boundary::current();
         assert!(real.covers(&s(&crate::guard::data_dir().join("sources/src_0000000000000000/text.txt"))));
         assert!(real.covers(&s(&crate::guard::data_dir().join("logs/amark.log"))));

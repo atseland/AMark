@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "../../lib/ipc";
+import { AGENT_NAMES } from "../chat/agents";
 import { useSettings } from "../../stores/settings";
 import { useUi } from "../../stores/ui";
 import { TextSetting } from "../settings/controls";
@@ -7,6 +8,8 @@ import { cliIpc, toolsIpc, type CliInstall, type ToolInfo } from "./ipc";
 
 const LABELS: Record<string, { title: string; used: string }> = {
   claude: { title: "Claude Code", used: "the agent chat" },
+  codex: { title: "Codex CLI", used: "the agent chat" },
+  gemini: { title: "Gemini CLI", used: "the agent chat (experimental)" },
   pandoc: { title: "pandoc", used: "export to Word, PDF and HTML" },
   typst: { title: "typst", used: "PDF export" },
   git: { title: "git", used: "changed files, history, git baselines" },
@@ -128,7 +131,19 @@ export function ToolsSettings() {
         AMark looks for these programs in your login shell&apos;s PATH and the usual install folders, because an app started from the Dock does not get your terminal&apos;s PATH.
       </p>
       {tools === null && <p className="text-[12px] text-faint">Checking…</p>}
-      {tools?.map((t) => <ToolRow key={t.name} tool={t} onSaved={reload} />)}
+      {/* One section per agent of the chat: its program (and, later, what only it needs). */}
+      {AGENT_NAMES.map((agent) => {
+        const program = tools?.find((t) => t.name === agent.tool);
+        if (!program) return null;
+        return (
+          <section key={agent.id} aria-label={`${agent.name} (chat agent)`} data-testid={`agent-section-${agent.id}`}>
+            <h3 className="mt-3 text-[13px] font-semibold">{agent.name}</h3>
+            <ToolRow tool={program} onSaved={reload} />
+          </section>
+        );
+      })}
+      {tools && <h3 className="mt-3 text-[13px] font-semibold">Other programs</h3>}
+      {tools?.filter((t) => !AGENT_NAMES.some((a) => a.tool === t.name)).map((t) => <ToolRow key={t.name} tool={t} onSaved={reload} />)}
       <button className="mt-1 rounded px-2 py-0.5 text-[12px] text-muted hover:bg-hover" onClick={reload}>
         Detect again
       </button>

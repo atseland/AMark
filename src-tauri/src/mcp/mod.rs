@@ -1,16 +1,21 @@
 //! AMark's MCP server: the agent's window into the UI.
 //!
 //! Streamable HTTP on 127.0.0.1:<random port> with `Authorization: Bearer <token>`. Every
-//! `claude` process gets its own random token (`auth.rs`); the server maps the token to the chat
+//! agent process gets its own random token (`auth.rs`); the server maps the token to the chat
 //! session, revokes it when the process exits, and enforces the approval policy itself
 //! (`dispatch` -> `authorize`), because the client's own permission checks cannot be trusted.
+//!
+//! For a chat whose agent has no permission hook (`ConsentPath::ServerSide`, see `agent::provider`)
+//! that check is where the user is asked: the same function, the same cards, and `approve` is not
+//! offered to it.
 
 pub mod auth;
 pub mod bridge;
 pub mod policy;
 pub mod registry;
 
-use crate::agent::manager::AgentManager;
+use crate::agent::host::{self, Host};
+use crate::agent::provider::ConsentPath;
 use auth::{Credentials, Principal};
 use axum::{
     extract::{Request, State},
@@ -19,7 +24,6 @@ use axum::{
     response::Response,
     Router,
 };
-use bridge::Bridge;
 use registry::{Policy, Route, ToolDef};
 use rmcp::{
     model::{
@@ -44,7 +48,7 @@ pub struct McpInfo {
 
 #[derive(Clone)]
 struct AmarkServer {
-    app: AppHandle,
+    host: Host,
 }
 
 fn text_error(msg: impl Into<String>) -> CallToolResponse {
@@ -66,13 +70,13 @@ fn principal_of(ctx: &RequestContext<RoleServer>) -> Option<Principal> {
 }
 
 /// Navigation check of a tool call, `None` when the tool is not a navigation tool. `tool_name` is
-/// either the registry name or the full `mcp__amark__<name>` Claude reports.
+/// either the registry name or the full `mcp__amark__<name>` an agent reports.
 pub struct NavCheck {
     pub url: Option<tauri::Url>,
     pub decision: policy::NavDecision,
 }
 
-pub fn nav_check(app: &AppHandle, tool_name: &str, input: &Value) -> Option<Result<NavCheck, String>> {
+pub fn nav_check(host: &Host, tool_name: &str, input: &Value) -> Option<Result<NavCheck, String>> {
     let name = tool_name.strip_prefix("mcp__amark__").unwrap_or(tool_name);
     if !policy::is_nav_tool(name) {
         return None;
@@ -82,16 +86,16 @@ pub fn nav_check(app: &AppHandle, tool_name: &str, input: &Value) -> Option<Resu
         Ok(t) => t,
         Err(e) => return Some(Err(e)),
     };
-    let autonomy = autonomy(app);
+    let autonomy = autonomy(host);
     let decision = match &target {
         None => policy::NavDecision::Allow,
-        Some(u) => policy::nav_decision(autonomy, &crate::browser::visited_origins(app), u),
+        Some(u) => policy::nav_decision(autonomy, &host.visited_origins(), u),
     };
     Some(Ok(NavCheck { url: target, decision }))
 }
 
-fn autonomy(app: &AppHandle) -> policy::Autonomy {
-    crate::db::store::prefs_get(&app.state::<crate::db::Db>())
+fn autonomy(host: &Host) -> policy::Autonomy {
+    crate::db::store::prefs_get(host.db())
         .ok()
         .map(|p| policy::Autonomy::parse(p.get(policy::PREF_AUTONOMY).and_then(Value::as_str)))
         .unwrap_or_default()
@@ -101,7 +105,7 @@ fn autonomy(app: &AppHandle) -> policy::Autonomy {
 /// when the user chose "trusted", else the sites allowed for its chat (or its turn), plus the site
 /// of the card that was just answered, for that one call.
 struct Reader<'a> {
-    app: &'a AppHandle,
+    host: &'a Host,
     session: Option<&'a str>,
     trusted: bool,
     once: Option<String>,
@@ -111,7 +115,7 @@ impl Reader<'_> {
     fn may_read(&self, site: &str) -> bool {
         self.trusted
             || self.once.as_deref() == Some(site)
-            || self.session.is_some_and(|s| self.app.state::<Arc<AgentManager>>().approvals.site_allowed(s, site))
+            || self.session.is_some_and(|s| self.host.agent().approvals.site_allowed(s, site))
     }
 }
 
@@ -130,75 +134,73 @@ struct Access {
 
 /// The page-read check of a tool that hands page content to the agent without an approval of its
 /// own: the page's site must be allowed for the chat, else the user is asked.
-async fn authorize_read(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>) -> Result<Access, String> {
+async fn authorize_read(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>) -> Result<Access, String> {
     let explicit = args.get("tab").and_then(Value::as_u64).and_then(|t| u32::try_from(t).ok());
     // An unknown tab: let the tool itself say so.
-    let Some((tab, url)) = crate::browser::tab_page(app, explicit).await else { return Ok(Access::default()) };
+    let Some((tab, url)) = host.tab_page(explicit).await else { return Ok(Access::default()) };
     // No card for a page no answer would open.
     if crate::private_data::is_private_page(&url) {
         return Err(private_page(def.name));
     }
-    let reader = Reader { app, session, trusted: autonomy(app) == policy::Autonomy::Trusted, once: None };
+    let reader = Reader { host, session, trusted: autonomy(host) == policy::Autonomy::Trusted, once: None };
     let tool_name = format!("mcp__amark__{}", def.name);
     let input = Value::Object(args.clone());
     let allowed = Access { tab: Some(tab), ..Access::default() };
     let Some(site) = policy::site_of(&url) else { return Ok(allowed) };
     if reader.may_read(&site) {
         if let (Some(session), false) = (session, reader.trusted) {
-            app.state::<Arc<AgentManager>>().note_read(app, session, &tool_name, &input, &site);
+            host.agent().note_read(host, session, &tool_name, &input, &site);
         }
         return Ok(allowed);
     }
     let Some(session) = session else {
         return Err(format!("{} would read a page of {site}, which needs the user's approval, and this caller has no chat session to ask in.", def.name));
     };
-    let mgr = app.state::<Arc<AgentManager>>();
-    mgr.request_site_access(app, session, &tool_name, &input, tab, &site).await?;
+    host.agent().request_site_access(host, session, &tool_name, &input, tab, &site).await?;
     // Whatever the answer recorded, this call has it.
     Ok(Access { tab: Some(tab), once_site: Some(site), ..Access::default() })
 }
 
 /// A call that gives away, or builds on, what captured pages hold: the sites their text came from
 /// must be readable in the chat, as for the live page, else the user is asked.
-async fn authorize_captures(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>, needs: &[crate::sources::grant::Need]) -> Result<Access, String> {
-    let reader = Reader { app, session, trusted: autonomy(app) == policy::Autonomy::Trusted, once: None };
+async fn authorize_captures(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>, needs: &[crate::sources::grant::Need]) -> Result<Access, String> {
+    let reader = Reader { host, session, trusted: autonomy(host) == policy::Autonomy::Trusted, once: None };
     let mut once: Vec<String> = Vec::new();
     let tool_name = format!("mcp__amark__{}", def.name);
     let input = Value::Object(args.clone());
     for need in needs {
         if need.granted(&|site| reader.may_read(site) || once.iter().any(|o| o == site)) {
             if let (Some(session), false) = (session, reader.trusted || once.iter().any(|o| o == &need.site)) {
-                app.state::<Arc<AgentManager>>().note_read(app, session, &tool_name, &input, &need.site);
+                host.agent().note_read(host, session, &tool_name, &input, &need.site);
             }
             continue;
         }
         let Some(session) = session else {
             return Err(format!("{} would read a captured page of {}, which needs the user's approval, and this caller has no chat session to ask in.", def.name, need.site));
         };
-        let mgr = app.state::<Arc<AgentManager>>();
-        mgr.request_capture_access(app, session, &tool_name, &input, &need.site, &need.url).await?;
+        host.agent().request_capture_access(host, session, &tool_name, &input, &need.site, &need.url).await?;
         once.push(need.site.clone());
     }
     Ok(Access { once_captures: once, ..Access::default() })
 }
 
 /// Which sites a source tool's caller may read, for as long as the call (a re-check) runs.
-fn may_read_for(app: &AppHandle, session: Option<String>, once: Vec<String>) -> crate::sources::MayRead {
-    let app = app.clone();
+fn may_read_for(host: &Host, session: Option<String>, once: Vec<String>) -> crate::sources::MayRead {
+    let host = host.clone();
     Arc::new(move |site: &str| {
-        let reader = Reader { app: &app, session: session.as_deref(), trusted: autonomy(&app) == policy::Autonomy::Trusted, once: None };
+        let reader = Reader { host: &host, session: session.as_deref(), trusted: autonomy(&host) == policy::Autonomy::Trusted, once: None };
         reader.may_read(site) || once.iter().any(|s| s == site)
     })
 }
 
 fn private_page(tool: &str) -> String {
-    format!("{tool} cannot use a file of AMark's own private data (captured pages, approval store, database, logs, access tokens). Captured pages are read with get_source, which asks the user per site.")
+    format!("{tool} cannot use a file of AMark's own private data (captured pages, approval store, database, logs, access tokens) or of a folder where Claude Code, Codex or Gemini CLI keeps its sign-in and settings. Captured pages are read with get_source, which asks the user per site.")
 }
 
 /// Does tab `tab` (default: the active one) show a file of AMark's own data? Only the user can have
 /// put one there, and the agent's browser tools stay out of it.
-async fn shows_private_page(app: &AppHandle, tab: Option<u32>) -> bool {
-    crate::browser::tab_page(app, tab).await.is_some_and(|(_, url)| crate::private_data::is_private_page(&url))
+async fn shows_private_page(host: &Host, tab: Option<u32>) -> bool {
+    host.tab_page(tab).await.is_some_and(|(_, url)| crate::private_data::is_private_page(&url))
 }
 
 /// The tools nearly every chat about a document needs. Claude Code otherwise keeps MCP tool schemas
@@ -226,8 +228,10 @@ fn tool_schema(def: &ToolDef) -> Tool {
 /// Server-side enforcement of the tool policy. Tools that need the user (`Ask`, or a navigation the
 /// policy does not allow by itself) run only with an approval for this exact call: either one the
 /// `approve` flow just recorded (single use), or one obtained right here, so a client that skips
-/// the permission prompt gets the card instead of the action.
-async fn authorize(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Value>, principal: Option<&Principal>) -> Result<Access, String> {
+/// the permission prompt gets the card instead of the action. For a `ServerSide` chat there is no
+/// `approve` flow, so right here is where its user is asked: one card per call, by
+/// `AgentManager::request_approval`, the same code `approve` runs.
+async fn authorize(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, principal: Option<&Principal>) -> Result<Access, String> {
     // AMark's own data is no page to open in the browser panel, whatever the user would answer.
     if let Ok(Some(url)) = policy::nav_target(def.name, args) {
         if crate::private_data::is_private_page(url.as_str()) {
@@ -239,11 +243,11 @@ async fn authorize(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Va
         _ => None,
     };
     if policy::reads_page(def.name) {
-        return authorize_read(app, def, args, session).await;
+        return authorize_read(host, def, args, session).await;
     }
     if !crate::sources::tools::sources_read_by(def.name, args).is_empty() {
         let needs = crate::sources::tools::needs_of(&crate::sources::store(), def.name, args);
-        return authorize_captures(app, def, args, session, &needs).await;
+        return authorize_captures(host, def, args, session, &needs).await;
     }
     if def.route == Route::Approve || !matches!(def.policy, Policy::Ask | Policy::Nav | Policy::Source) {
         return Ok(Access::default());
@@ -253,7 +257,7 @@ async fn authorize(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Va
     }
     let tool_name = format!("mcp__amark__{}", def.name);
     let input = Value::Object(args.clone());
-    let mgr = app.state::<Arc<AgentManager>>();
+    let mgr = host.agent();
     if let Some(s) = session {
         if let Some(granted) = mgr.approvals.take_grant(s, &tool_name, &input) {
             return Ok(Access { target: granted.target, ..Access::default() });
@@ -261,13 +265,13 @@ async fn authorize(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Va
     }
     let Some(session) = session else {
         // No chat session means nobody to ask: only a navigation the policy allows by itself passes.
-        return match nav_check(app, &tool_name, &input) {
+        return match nav_check(host, &tool_name, &input) {
             Some(Ok(c)) if c.decision == policy::NavDecision::Allow => Ok(Access::default()),
             Some(Err(e)) => Err(format!("invalid arguments: {e}")),
             _ => Err(format!("{} needs the user's approval and this caller has no chat session to ask in.", def.name)),
         };
     };
-    let decision = mgr.request_approval(app, Some(session), &tool_name, input.clone(), None).await;
+    let decision = mgr.request_approval(host, Some(session), &tool_name, input.clone(), None).await;
     if decision.get("behavior").and_then(Value::as_str) == Some("allow") {
         // The approval just given, with the tab it was given for. If an identical call of this chat
         // used it up in the meantime, this one has no approval of its own.
@@ -281,17 +285,28 @@ async fn authorize(app: &AppHandle, def: &'static ToolDef, args: &Map<String, Va
 }
 
 impl AmarkServer {
+    /// Is the caller a chat whose agent leaves the asking to this server?
+    fn asks_itself(&self, principal: Option<&Principal>) -> bool {
+        matches!(principal, Some(Principal::Session(s)) if self.host.agent().consent_path(&self.host, s) == ConsentPath::ServerSide)
+    }
+
+    /// The tools a caller is offered: all of them, less the permission prompt tool for a chat that
+    /// has no use for it.
+    fn tools_for(&self, principal: Option<&Principal>) -> impl Iterator<Item = &'static ToolDef> {
+        let asks_itself = self.asks_itself(principal);
+        registry::tools().iter().filter(move |t| !(asks_itself && t.route == Route::Approve))
+    }
+
     async fn dispatch(&self, def: &'static ToolDef, mut args: Map<String, Value>, principal: Option<Principal>, client: Option<String>) -> CallToolResponse {
         // Accepting is the user's decision for `propose` and `audit` files: say no before an approval
         // card is shown for something that will be refused anyway.
         if matches!(def.name, "accept_change" | "accept_all" | "set_baseline" | "set_baseline_to_git_ref") {
-            let bridge = self.app.state::<Arc<Bridge>>();
             let gate = serde_json::json!({"tool": def.name, "path": args.get("path")});
-            if let Err(e) = bridge.request_app(&self.app, "accept_gate", gate, Duration::from_secs(15)).await {
+            if let Err(e) = self.host.bridge("accept_gate", gate, Duration::from_secs(15)).await {
                 return text_error(e);
             }
         }
-        let access = match authorize(&self.app, def, &args, principal.as_ref()).await {
+        let access = match authorize(&self.host, def, &args, principal.as_ref()).await {
             Ok(a) => a,
             Err(msg) => return text_error(msg),
         };
@@ -302,7 +317,7 @@ impl AmarkServer {
         match def.route {
             Route::Sources => {
                 use crate::sources::tools as src;
-                let may_read = may_read_for(&self.app, session.clone(), access.once_captures);
+                let may_read = may_read_for(&self.host, session.clone(), access.once_captures);
                 let out = match def.name {
                     "capture_source" => {
                         // The tab the read check was about, so that what was asked is what is captured.
@@ -310,15 +325,15 @@ impl AmarkServer {
                         let once = access.once_site;
                         let allowed = may_read.clone();
                         let may: crate::sources::MayRead = Arc::new(move |s: &str| once.as_deref() == Some(s) || allowed(s));
-                        src::capture_source(&self.app, named.or(access.tab), may).await
+                        self.host.capture_source(named.or(access.tab), may).await
                     }
                     "get_source" => src::get_source(&crate::sources::store(), &args, &*may_read),
                     "list_sources" => match args.get("path").filter(|p| !p.is_null()) {
                         None => Ok(src::recent_sources(&crate::sources::store(), &*may_read)),
-                        path => src::document_text(&self.app, path).await.map(|md| src::cited_sources(&crate::sources::store(), &md, &*may_read)),
+                        path => self.host.document_text(path).await.map(|md| src::cited_sources(&crate::sources::store(), &md, &*may_read)),
                     },
-                    "check_sources" => match src::document_text(&self.app, args.get("path")).await {
-                        Ok(md) => src::check_document(&self.app, &md, may_read).await,
+                    "check_sources" => match self.host.document_text(args.get("path")).await {
+                        Ok(md) => self.host.check_sources(&md, may_read).await,
                         Err(e) => Err(e),
                     },
                     other => Err(format!("unknown source tool '{other}'")),
@@ -344,12 +359,19 @@ impl AmarkServer {
                     };
                     args.insert("_author".into(), Value::String(author));
                 }
-                let bridge = self.app.state::<Arc<Bridge>>();
-                match bridge.request_app(&self.app, def.name, Value::Object(args), Duration::from_secs(timeout_secs)).await {
+                // A comment is signed with the name of the agent that writes it; the window's own
+                // default is Claude's, so only another agent is named. (Added after the schema
+                // check, like `_author`.)
+                if matches!(def.name, "add_comment" | "reply_comment") {
+                    if let Some(name) = session.as_deref().and_then(|s| self.host.agent().other_agent_name(&self.host, s)) {
+                        args.insert("_agent".into(), Value::String(name.to_owned()));
+                    }
+                }
+                match self.host.bridge(def.name, Value::Object(args), Duration::from_secs(timeout_secs)).await {
                     Ok(mut v) => {
                         if def.name == "list_decisions" {
                             // Decisions name the captured pages their proposals cited.
-                            let may_read = may_read_for(&self.app, session.clone(), vec![]);
+                            let may_read = may_read_for(&self.host, session.clone(), vec![]);
                             crate::sources::tools::redact_decisions(&crate::sources::store(), &mut v, &*may_read);
                         }
                         CallToolResult::success(to_content(registry::format_result(def.name, &v))).into()
@@ -358,7 +380,7 @@ impl AmarkServer {
                 }
             }
             Route::Browser => {
-                use crate::browser::automation::{run_on, BrowserOp};
+                use crate::browser::automation::BrowserOp;
                 // The tab named by the call, else the one its approval was given for, else the one the
                 // page-read check looked at, else (no approval was needed) the active one.
                 let named = args.get("tab").and_then(Value::as_u64).and_then(|t| u32::try_from(t).ok());
@@ -373,7 +395,7 @@ impl AmarkServer {
                     _ => None,
                 };
                 if let Some((target, replaces_page)) = checked {
-                    let now = crate::browser::tab_page(&self.app, Some(target.tab)).await.map(|(_, url)| url);
+                    let now = self.host.tab_page(Some(target.tab)).await.map(|(_, url)| url);
                     if let Err(msg) = target.check(def.name, now.as_deref(), replaces_page) {
                         return text_error(msg);
                     }
@@ -383,14 +405,14 @@ impl AmarkServer {
                 let mut focus = None;
                 let mut option = None;
                 if matches!(def.name, "browser_click" | "browser_type" | "browser_select" | "browser_press") {
-                    use crate::browser::automation::{identify, Identity};
+                    use crate::browser::automation::Identity;
                     let key = def.name == "browser_press";
                     let held = access.target.as_ref().and_then(|t| t.element.as_ref().map(|e| (t, e)));
                     match held {
                         Some((target, element)) => {
                             let r#ref = args.get("ref").and_then(Value::as_str).filter(|_| !key);
                             let choice = args.get("value").and_then(Value::as_str).filter(|_| def.name == "browser_select");
-                            let now = match identify(&self.app, target.tab, r#ref, choice).await {
+                            let now = match self.host.identify(target.tab, r#ref, choice).await {
                                 Identity::Found(e) => Some(crate::agent::manager::bound_of(&e)),
                                 _ => None,
                             };
@@ -416,15 +438,15 @@ impl AmarkServer {
                     Err(e) => return text_error(format!("invalid arguments: {e}")),
                 };
                 // (A navigation leaves the page, and `browser_get_state` only names addresses.)
-                if !replaces_page && def.name != "browser_get_state" && shows_private_page(&self.app, tab).await {
+                if !replaces_page && def.name != "browser_get_state" && shows_private_page(&self.host, tab).await {
                     return text_error(private_page(def.name));
                 }
-                let reader = Reader { app: &self.app, session: session.as_deref(), trusted: autonomy(&self.app) == policy::Autonomy::Trusted, once: access.once_site };
-                match run_on(&self.app, tab, op).await {
+                let reader = Reader { host: &self.host, session: session.as_deref(), trusted: autonomy(&self.host) == policy::Autonomy::Trusted, once: access.once_site };
+                match self.host.run_browser(tab, op).await {
                     Ok(mut v) => {
                         // The tool may have ended up on one (history, a link).
                         let here = v.get("url").and_then(Value::as_str).is_some_and(crate::private_data::is_private_page);
-                        if def.name != "browser_get_state" && (here || shows_private_page(&self.app, tab).await) {
+                        if def.name != "browser_get_state" && (here || shows_private_page(&self.host, tab).await) {
                             return text_error(private_page(def.name));
                         }
                         // A navigation the user approved that only moved to the site's other name
@@ -434,14 +456,14 @@ impl AmarkServer {
                             if let (Some(landed), Some(from)) = (landed.filter(|l| policy::same_site_upgrade(&target, l)), policy::site_of(target.as_str())) {
                                 if let Some(to) = policy::site_of(landed.as_str()) {
                                     // Only what let the chat read the asked-for name grows to cover this one.
-                                    self.app.state::<Arc<AgentManager>>().approvals.extend_site(s, &from, &to);
+                                    self.host.agent().approvals.extend_site(s, &from, &to);
                                 }
                             }
                         }
                         // The page may have moved while the tool ran (a redirect, a script): what the
                         // agent gets must still be a page it may read.
                         if policy::reads_page(def.name) {
-                            let now = crate::browser::tab_page(&self.app, tab).await.map(|(_, url)| url).unwrap_or_default();
+                            let now = self.host.tab_page(tab).await.map(|(_, url)| url).unwrap_or_default();
                             let pages = [v.get("url").and_then(Value::as_str).unwrap_or(""), now.as_str()].map(policy::site_of);
                             if let Some(site) = pages.into_iter().flatten().find(|site| !reader.may_read(site)) {
                                 return text_error(format!(
@@ -464,11 +486,16 @@ impl AmarkServer {
                 }
             }
             Route::Approve => {
+                if self.asks_itself(principal.as_ref()) {
+                    // Not offered to this chat: its calls are asked about when they arrive, and a
+                    // second way to ask would ask twice.
+                    let refused = crate::agent::approvals::deny_json("AMark asks the user by itself in this chat: call the tool you need.");
+                    return CallToolResult::success(vec![ContentBlock::text(refused.to_string())]).into();
+                }
                 let tool_name = args.get("tool_name").and_then(Value::as_str).unwrap_or("").to_owned();
                 let input = args.get("input").cloned().unwrap_or(Value::Object(Map::new()));
                 let tool_use_id = args.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
-                let mgr = self.app.state::<Arc<AgentManager>>();
-                let decision = mgr.request_approval(&self.app, session.as_deref(), &tool_name, input, tool_use_id.as_deref()).await;
+                let decision = self.host.agent().request_approval(&self.host, session.as_deref(), &tool_name, input, tool_use_id.as_deref()).await;
                 CallToolResult::success(vec![ContentBlock::text(decision.to_string())]).into()
             }
         }
@@ -484,8 +511,8 @@ impl ServerHandler for AmarkServer {
         )
     }
 
-    async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _ctx: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(registry::tools().iter().map(tool_schema).collect()))
+    async fn list_tools(&self, _request: Option<PaginatedRequestParams>, ctx: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(self.tools_for(principal_of(&ctx).as_ref()).map(tool_schema).collect()))
     }
 
     async fn call_tool(&self, request: CallToolRequestParams, ctx: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
@@ -493,18 +520,62 @@ impl ServerHandler for AmarkServer {
             return Ok(text_error(format!("unknown tool '{}'", request.name)));
         };
         let args = request.arguments.unwrap_or_default();
-        if let Err(msg) = registry::validate(&def.schema, &args) {
-            return Ok(text_error(format!("invalid arguments for {}: {msg}", def.name)));
-        }
         let principal = principal_of(&ctx);
         let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone());
-        // The client cancelled the request (notifications/cancelled): stop waiting. Dropping the
-        // dispatch future cancels a pending approval card and tells the frontend to drop the work.
-        tokio::select! {
-            r = self.dispatch(def, args, principal, client) => Ok(r),
-            _ = ctx.ct.cancelled() => Ok(text_error("the request was cancelled")),
+        // The chat's agent process hears of its call (see `Connection::amark_called`).
+        let process = match &principal {
+            Some(Principal::Session(s)) if def.route != Route::Approve => self.host.agent().connection(s),
+            _ => None,
+        };
+        let input = Value::Object(args.clone());
+        if let Some(p) = &process {
+            p.amark_called(def.name, &input).await;
         }
+        let response = match registry::validate(&def.schema, &args) {
+            Err(msg) => text_error(format!("invalid arguments for {}: {msg}", def.name)),
+            // The client cancelled the request (notifications/cancelled): stop waiting. Dropping
+            // the dispatch future cancels a pending approval card and tells the frontend to drop
+            // the work.
+            Ok(()) => tokio::select! {
+                r = self.dispatch(def, args, principal, client) => r,
+                _ = ctx.ct.cancelled() => text_error("the request was cancelled"),
+            },
+        };
+        if let Some(p) = &process {
+            let (text, is_error) = said(&response);
+            p.amark_answered(def.name, &input, &text, is_error);
+        }
+        Ok(response)
     }
+}
+
+/// The text and the error flag of a result, as a chat row shows them.
+fn said(response: &CallToolResponse) -> (String, bool) {
+    let v = match response {
+        CallToolResponse::Complete(result) => serde_json::to_value(result).unwrap_or_default(),
+        _ => Value::Null,
+    };
+    let text = v["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str().or_else(|| (c["type"] == "image").then_some("[image]"))).collect::<Vec<_>>().join("\n");
+    (text, v["isError"].as_bool().unwrap_or(false))
+}
+
+/// A tool call as the server handles one, without the HTTP transport (tests): the result's text
+/// and whether it is an error.
+#[cfg(test)]
+pub(crate) async fn call_for_test(host: &Host, principal: Principal, name: &str, args: Value) -> (String, bool) {
+    let server = AmarkServer { host: host.clone() };
+    let def = registry::find(name).unwrap_or_else(|| panic!("unknown tool {name}"));
+    let args = args.as_object().cloned().unwrap_or_default();
+    registry::validate(&def.schema, &args).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let response = server.dispatch(def, args, Some(principal), None).await;
+    assert!(matches!(response, CallToolResponse::Complete(_)), "{name}: the call did not complete");
+    said(&response)
+}
+
+/// The names of the tools a caller is offered (tests).
+#[cfg(test)]
+pub(crate) fn tools_offered_for_test(host: &Host, principal: Principal) -> Vec<&'static str> {
+    AmarkServer { host: host.clone() }.tools_for(Some(&principal)).map(|t| t.name).collect()
 }
 
 async fn require_token(State(creds): State<Arc<Credentials>>, mut req: Request, next: Next) -> Result<Response, StatusCode> {
@@ -518,8 +589,8 @@ async fn require_token(State(creds): State<Arc<Credentials>>, mut req: Request, 
     }
 }
 
-pub fn router(app: AppHandle, creds: Arc<Credentials>, ct: CancellationToken, port: u16) -> Router {
-    let server = AmarkServer { app };
+pub fn router(host: Host, creds: Arc<Credentials>, ct: CancellationToken, port: u16) -> Router {
+    let server = AmarkServer { host };
     // Clients on the older protocol get a session, which the server drops after a while without
     // messages (5 min by default): an approval waiting for the user must outlive that.
     let mut sessions = LocalSessionManager::default();
@@ -547,7 +618,7 @@ pub fn start(app: &AppHandle) -> std::io::Result<McpInfo> {
     let dev_token = cfg!(debug_assertions).then(|| creds.issue(Principal::Dev));
     let info = McpInfo { url: format!("http://127.0.0.1:{port}/mcp") };
     let ct = CancellationToken::new();
-    let router = router(app.clone(), creds.clone(), ct.clone(), port);
+    let router = router(host::of(app), creds.clone(), ct.clone(), port);
     let serve_ct = ct.clone();
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {

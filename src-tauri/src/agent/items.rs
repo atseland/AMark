@@ -85,6 +85,9 @@ pub struct Item {
     /// Approvals: what the card says (older rows have none: the facts are in `input`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
+    /// Approvals: when a card still waiting expires (milliseconds since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
     /// Approvals: the permission the answer recorded. Tools: the earlier permission that let this
     /// call run without a card, with its words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +115,7 @@ impl Item {
             status: None,
             approval_id: None,
             card: None,
+            expires_at: None,
             permission: None,
             streaming: false,
             images: Vec::new(),
@@ -236,9 +240,10 @@ impl Reducer {
         vec![Change::Upsert(self.items[at].clone())]
     }
 
-    pub fn add_approval(&mut self, approval_id: &str, tool_name: &str, tool_use_id: Option<&str>, input: &Value, card: Card) -> Vec<Change> {
+    pub fn add_approval(&mut self, approval_id: &str, tool_name: &str, tool_use_id: Option<&str>, input: &Value, card: Card, expires_at: Option<i64>) -> Vec<Change> {
         let at = self.push(ItemKind::Approval);
         let it = &mut self.items[at];
+        it.expires_at = expires_at;
         it.approval_id = Some(approval_id.to_owned());
         it.name = Some(tool_name.to_owned());
         it.tool_use_id = tool_use_id.map(str::to_owned);
@@ -360,6 +365,9 @@ impl Reducer {
             }
             if it.kind == ItemKind::Tool && it.status.as_deref() == Some("running") {
                 it.status = Some(if interrupted { "interrupted" } else { "done" }.into());
+                if !interrupted && it.result.is_none() {
+                    it.result = it.name.as_deref().and_then(|n| result_line(n, it.input.as_ref()));
+                }
                 changed = true;
             }
             if changed {
@@ -471,10 +479,33 @@ impl Reducer {
         let id = *self.tools.get(&r.tool_use_id)?;
         let at = self.pos(id)?;
         let it = &mut self.items[at];
-        it.result = Some(r.content.clone());
+        let own = (!r.is_error).then(|| it.name.as_deref().and_then(|n| result_line(n, it.input.as_ref()))).flatten();
+        it.result = Some(own.unwrap_or_else(|| r.content.clone()));
         it.is_error = Some(r.is_error);
         it.status = Some(if r.is_error { "error" } else { "done" }.into());
         Some(Change::Upsert(it.clone()))
+    }
+}
+
+/// What the row of a finished call of an agent's own file or web tool says it did, in AMark's
+/// words. Each agent reports these differently or not at all (Claude Code a sentence or the file's
+/// lines, Codex nothing for an applied change, Gemini nothing for a read, a write or a search), so
+/// the same action reads the same with every agent. The model is told what its agent tells it;
+/// only the row changes. `None`: the row shows what the agent reported (commands show their
+/// output, AMark's tools their result, an error its reason).
+pub fn result_line(name: &str, input: Option<&Value>) -> Option<String> {
+    let field = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let path = || field("file_path").or_else(|| field("path"));
+    let about = |done: &str, what: Option<&str>, otherwise: &str| Some(format!("{done} {}.", what.unwrap_or(otherwise)));
+    match name {
+        "Read" => about("Read", path(), "the file"),
+        "Write" => about("Wrote", path(), "the file"),
+        "Edit" | "MultiEdit" => about("Edited", path(), "the file"),
+        "Grep" => about("Searched files for", field("pattern").map(|p| format!("\u{201c}{p}\u{201d}")).as_deref(), "text"),
+        "Glob" => about("Looked for files matching", field("pattern"), "a pattern"),
+        "WebSearch" => about("Searched the web for", field("query").map(|q| format!("\u{201c}{q}\u{201d}")).as_deref(), "something"),
+        "WebFetch" => about("Fetched", field("url"), "a page"),
+        _ => None,
     }
 }
 
@@ -482,6 +513,34 @@ impl Reducer {
 mod tests {
     use super::*;
     use crate::agent::parser::parse_line;
+
+    #[test]
+    fn a_finished_file_or_web_call_reads_the_same_whatever_the_agent_reported() {
+        let row = |name: &str, input: Value, content: &str, is_error: bool| {
+            let mut r = Reducer::default();
+            r.apply(&Parsed::Assistant { message_id: "m".into(), blocks: vec![AssistantBlock::ToolUse { id: "t".into(), name: name.into(), input }] });
+            r.apply(&Parsed::ToolResults(vec![ToolResult { tool_use_id: "t".into(), content: content.into(), is_error }]));
+            r.items[0].result.clone().unwrap()
+        };
+        let file = serde_json::json!({"file_path": "/w/notes.md", "content": "x"});
+        // Claude Code's sentence, Codex's nothing, Gemini's nothing: one line.
+        for said in ["File created successfully at: /w/notes.md", "", "ok"] {
+            assert_eq!(row("Write", file.clone(), said, false), "Wrote /w/notes.md.");
+        }
+        assert_eq!(row("Read", file.clone(), "     1\tthe notes", false), "Read /w/notes.md.");
+        assert_eq!(row("Edit", file.clone(), "The file /w/notes.md has been updated.", false), "Edited /w/notes.md.");
+        assert_eq!(row("WebSearch", serde_json::json!({"query": "amark"}), "Web search results ...", false), "Searched the web for \u{201c}amark\u{201d}.");
+        assert_eq!(row("WebFetch", serde_json::json!({"url": "https://a.test/x"}), "", false), "Fetched https://a.test/x.");
+        // What went wrong is the agent's (or AMark's) own words; commands and AMark's tools keep theirs.
+        assert_eq!(row("Write", file.clone(), "denied: use propose_edit", true), "denied: use propose_edit");
+        assert_eq!(row("Bash", serde_json::json!({"command": "ls"}), "notes.md", false), "notes.md");
+        assert_eq!(row("mcp__amark__read_document", file, "hello", false), "hello");
+        // A call whose end the agent never reported, in a turn that ended normally.
+        let mut r = Reducer::default();
+        r.apply(&Parsed::Assistant { message_id: "m".into(), blocks: vec![AssistantBlock::ToolUse { id: "t".into(), name: "Read".into(), input: serde_json::json!({"file_path": "/w/a.md"}) }] });
+        r.finish_turn(false);
+        assert_eq!(r.items[0].result.as_deref(), Some("Read /w/a.md."));
+    }
 
     fn feed(r: &mut Reducer, lines: &[&str]) -> Vec<Change> {
         lines.iter().filter_map(|l| parse_line(l)).flat_map(|p| r.apply(&p)).collect()
@@ -549,7 +608,7 @@ mod tests {
     fn interrupt_marks_running_tools_and_expires_approvals() {
         let mut r = Reducer::default();
         feed(&mut r, &[r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#]);
-        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({"command":"ls"}), Card::default());
+        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({"command":"ls"}), Card::default(), None);
         let ch = r.finish_turn(true);
         assert_eq!(r.items[0].status.as_deref(), Some("interrupted"));
         assert_eq!(r.items[1].status.as_deref(), Some("cancelled"));
@@ -576,7 +635,7 @@ mod tests {
     #[test]
     fn resolve_approval_updates_item() {
         let mut r = Reducer::default();
-        r.add_approval("a1", "Bash", Some("t"), &serde_json::json!({}), Card::default());
+        r.add_approval("a1", "Bash", Some("t"), &serde_json::json!({}), Card::default(), None);
         let ch = r.resolve_approval("a1", "allowed", None);
         assert_eq!(ch.len(), 1);
         assert_eq!(r.items[0].status.as_deref(), Some("allowed"));
@@ -593,13 +652,13 @@ mod tests {
         // The row first.
         let mut r = Reducer::default();
         feed(&mut r, &[CALL]);
-        r.add_approval("a1", name, None, &input, Card::default());
+        r.add_approval("a1", name, None, &input, Card::default(), None);
         assert_eq!(r.items[1].tool_use_id.as_deref(), Some("t"));
         r.mark_allowed(None, name, &input, used.clone());
         assert_eq!(r.items[0].permission.as_ref(), Some(&used));
         // The server was faster than the reading of the stream.
         let mut r = Reducer::default();
-        r.add_approval("a1", name, None, &input, Card::default());
+        r.add_approval("a1", name, None, &input, Card::default(), None);
         r.mark_allowed(None, name, &input, used.clone());
         feed(&mut r, &[CALL]);
         let tool = r.items.iter().find(|i| i.kind == ItemKind::Tool).unwrap();
@@ -621,7 +680,7 @@ mod tests {
     fn reload_settles_what_the_old_process_left_open() {
         let mut r = Reducer::default();
         feed(&mut r, &[START_TEXT, DELTA_A, r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#]);
-        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({}), Card::default());
+        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({}), Card::default(), None);
         let r2 = Reducer::new(r.items.clone());
         assert!(r2.items.iter().all(|i| !i.streaming));
         assert_eq!(r2.items.iter().find(|i| i.kind == ItemKind::Tool).unwrap().status.as_deref(), Some("interrupted"));

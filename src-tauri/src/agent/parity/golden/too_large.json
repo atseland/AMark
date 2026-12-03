@@ -1,0 +1,34 @@
+{
+  "title": "Do it",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Do it",
+      "kind": "user"
+    },
+    {
+      "text": "Starting.",
+      "kind": "text"
+    },
+    {
+      "text": "The agent sent a message too large for AMark to read (over 64 MB), so AMark ended it. Send your message again to continue the conversation.",
+      "kind": "error"
+    },
+    {
+      "text": "Are you back?",
+      "kind": "user"
+    },
+    {
+      "text": "resumed: yes",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

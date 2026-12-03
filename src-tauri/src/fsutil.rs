@@ -47,9 +47,9 @@ pub fn same_content(a: &[u8], b: &[u8]) -> bool {
     a == b || eol_normalized(a) == eol_normalized(b)
 }
 
-/// Folders whose files decide what runs in a project: git's hooks and configuration, Claude
-/// Code's settings and hooks, AMark's edit policy.
-pub const SETTINGS_FOLDERS: [&str; 3] = [".git", ".claude", ".amark"];
+/// Folders whose files decide what runs in a project: git's hooks and configuration, the
+/// settings, hooks and rules of Claude Code, Codex and Gemini CLI, AMark's edit policy.
+pub const SETTINGS_FOLDERS: [&str; 5] = [".git", ".claude", ".codex", ".gemini", ".amark"];
 
 /// A file or folder name as a disk that ignores letter case and Unicode form compares it (APFS
 /// and HFS+ as macOS formats them): decomposed, case folded, without the characters HFS+ skips.

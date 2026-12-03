@@ -1,0 +1,34 @@
+{
+  "title": "Remember this",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Remember this",
+      "kind": "user"
+    },
+    {
+      "text": "I will remember.",
+      "kind": "text"
+    },
+    {
+      "text": "resumed: no",
+      "kind": "text"
+    },
+    {
+      "text": "Do you still?",
+      "kind": "user"
+    },
+    {
+      "text": "resumed: yes",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

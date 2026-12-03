@@ -97,9 +97,10 @@ export async function loadCommentPrefs(): Promise<void> {
 
 export const DEFAULT_AGENT_NAME = "Claude";
 
-/** Author of comments an agent writes without naming one itself. */
-export function agentName(): string {
-  return useSettings.getState().prefs.agent_comment_name?.trim() || DEFAULT_AGENT_NAME;
+/** Author of comments an agent writes without naming one itself: the user's setting, else the
+ * name of the agent that is writing (`own`; Claude's when it is not said). */
+export function agentName(own?: string): string {
+  return useSettings.getState().prefs.agent_comment_name?.trim() || own || DEFAULT_AGENT_NAME;
 }
 
 const AGENTS = /^(claude|claude code|codex|copilot|github copilot|cursor|gemini|devin|aider|amark agent)$/i;

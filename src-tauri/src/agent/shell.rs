@@ -227,7 +227,7 @@ pub fn read_only(command: &str, cwd: &Path, home: &Path, git_trusted: &dyn Fn(&P
             _ => "with a name, git branch creates or changes a branch".to_owned(),
         });
     }
-    let private = Boundary::current();
+    let private = Boundary::for_agents();
     for p in paths {
         // Judged as a path whatever it is: a revision such as `HEAD~2` is then a name in the folder.
         if !Path::new(p).is_absolute() && Path::new(p).components().any(|c| c == Component::ParentDir) {
@@ -237,7 +237,7 @@ pub fn read_only(command: &str, cwd: &Path, home: &Path, git_trusted: &dyn Fn(&P
         // (`/dev` and `/.vol` count as private because they reach files without naming them.)
         let device = path.starts_with("/dev") || path.starts_with("/.vol");
         if !device && private.covers_path(&path) {
-            return Err(format!("“{p}” is in AMark's own private data"));
+            return Err(format!("“{p}” is in AMark's own private data or an agent's own folder"));
         }
         if device || !cards::inside_folder(&path, cwd, home) {
             return Err(format!("“{p}” is outside the chat's folder"));

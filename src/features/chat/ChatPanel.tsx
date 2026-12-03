@@ -3,6 +3,8 @@ import { matches } from "../../app/keymap";
 import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { useFolder } from "../../stores/folder";
+import { AgentPicker } from "./AgentPicker";
+import { activeAgent, agentChoices, SHOW_PLANNED } from "./agents";
 import { CliBanner } from "./CliBanner";
 import { canRetry, folderName, newChatOffer } from "./compose";
 import { Composer } from "./Composer";
@@ -85,6 +87,7 @@ const NONE: Permission[] = [];
 
 function Messages() {
   const activeId = useChat((s) => s.activeId);
+  const agent = useChat(activeAgent);
   const items = useChat((s) => (s.activeId ? s.items[s.activeId] : undefined));
   const permissions = useChat((s) => (s.activeId ? (s.permissions[s.activeId] ?? NONE) : NONE));
   const respond = useChat((s) => s.respond);
@@ -113,8 +116,8 @@ function Messages() {
   }, [filled]);
 
   const rendered = useMemo(
-    () => renderItems(items ?? [], { sessionId: activeId ?? "", respond, live: new Set(permissions.map((p) => p.id)), revoke: (id) => activeId && revoke(activeId, id) }),
-    [items, permissions, respond, revoke, activeId],
+    () => renderItems(items ?? [], { sessionId: activeId ?? "", agent, respond, live: new Set(permissions.map((p) => p.id)), revoke: (id) => activeId && revoke(activeId, id) }),
+    [items, permissions, respond, revoke, activeId, agent],
   );
 
   if (!items || items.length === 0) {
@@ -163,12 +166,39 @@ export function escapeIn(s: { activeId: string | null; pending: Record<string, s
   return waiting ? { deny: waiting } : "stop";
 }
 
+/** The "+" of the header: a new chat at once, or after asking which agent when there is a choice. */
+export function NewChatButton({ planned = SHOW_PLANNED, onOpen }: { planned?: boolean; onOpen: () => void }) {
+  const [picking, setPicking] = useState(false);
+  const button = useRef<HTMLSpanElement>(null);
+  const providers = useChat((s) => s.providers);
+  const newChat = useChat((s) => s.newChat);
+  const choices = useMemo(() => agentChoices(providers, planned), [providers, planned]);
+  return (
+    <>
+      <span ref={button} className="flex">
+        <IconButton
+          icon="plus"
+          title="New chat"
+          data-testid="chat-new"
+          aria-haspopup={choices.length > 1 ? "dialog" : undefined}
+          aria-expanded={choices.length > 1 ? picking : undefined}
+          onClick={() => {
+            onOpen();
+            if (choices.length > 1) setPicking((p) => !p);
+            else void newChat();
+          }}
+        />
+      </span>
+      {picking && <AgentPicker choices={choices} anchor={button} onPick={(agent) => void newChat(agent)} onClose={() => setPicking(false)} />}
+    </>
+  );
+}
+
 export function ChatPanel() {
   const [listOpen, setListOpen] = useState(false);
   const title = useRef<HTMLButtonElement>(null);
   const row = useChat((s) => s.sessions.find((x) => x.id === s.activeId));
   const busy = useChat((s) => Boolean(s.activeId) && (s.statuses[s.activeId!] ?? "idle") !== "idle");
-  const newChat = useChat((s) => s.newChat);
   const interrupt = useChat((s) => s.interrupt);
   const respond = useChat((s) => s.respond);
   const ready = useChat((s) => s.ready);
@@ -202,15 +232,7 @@ export function ChatPanel() {
           <Icon name="chevron" size={11} className={`shrink-0 text-faint transition-transform ${listOpen ? "-rotate-90" : "rotate-90"}`} />
         </button>
         <Permissions />
-        <IconButton
-          icon="plus"
-          title="New chat"
-          data-testid="chat-new"
-          onClick={() => {
-            setListOpen(false);
-            void newChat();
-          }}
-        />
+        <NewChatButton onOpen={() => setListOpen(false)} />
       </div>
       <FolderLine />
       <WaitingElsewhere />

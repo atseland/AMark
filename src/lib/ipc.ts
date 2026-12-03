@@ -1,7 +1,7 @@
 // Typed wrappers around every Tauri command. The UI must not call `invoke` directly.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ApprovalChoice, Attachment, ChatItem, CliStatus, ImageInput, Permission, SessionRow, SessionStatus } from "../features/chat/types";
+import type { AgentId, AgentInfo, ApprovalChoice, Attachment, ChatItem, CliStatus, ImageInput, Permission, SessionRow, SessionStatus } from "../features/chat/types";
 
 export interface IpcError {
   kind: string;
@@ -95,7 +95,7 @@ export interface Prefs {
   agent_comment_name?: string;
   /** Review change grouping: word | sentence | block (default sentence). */
   diff_granularity?: "word" | "sentence" | "block";
-  /** Explicit paths of external tools (claude, pandoc, typst, git); empty = detect. Settings > Tools. */
+  /** Explicit paths of external tools (claude, gemini, pandoc, typst, git); empty = detect. Settings > Tools. */
   tool_paths?: Record<string, string>;
   /** Folder (relative to the document) pasted images go to; `<docname>` and `<date>` are replaced. Default `<docname>.assets/`. */
   image_folder_template?: string;
@@ -341,13 +341,15 @@ export const browserEvents = {
 // ---- agent chat + UI bridge (M2) ----
 
 export const agentIpc = {
-  cliStatus: () => call<CliStatus>("agent_cli_status"),
+  providers: () => call<AgentInfo[]>("agent_providers"),
+  /** Whether the agent's program is there and signed in (Claude's when none is named). */
+  cliStatus: (provider?: AgentId) => call<CliStatus>("agent_cli_status", { provider: provider ?? null }),
   sessionsList: () =>
     call<{ sessions: SessionRow[]; statuses: Record<string, SessionStatus> }>(
       "agent_sessions_list",
     ),
-  sessionCreate: (cwd: string | null, model: string | null) =>
-    call<SessionRow>("agent_session_create", { cwd, model }),
+  sessionCreate: (cwd: string | null, model: string | null, provider?: AgentId) =>
+    call<SessionRow>("agent_session_create", { cwd, model, provider: provider ?? null }),
   sessionDelete: (sessionId: string) => call<void>("agent_session_delete", { sessionId }),
   /** An empty title goes back to the automatic one. */
   sessionRename: (sessionId: string, title: string) => call<void>("agent_session_rename", { sessionId, title }),

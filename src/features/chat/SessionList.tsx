@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "../../components/Icon";
+import { agentInfo } from "./agents";
 import { folderName } from "./compose";
 import { whenUsed } from "./itemState";
 import { useChat } from "./store";
@@ -41,6 +42,7 @@ function Rename({ session, onDone }: { session: SessionRow; onDone: () => void }
 /** The chats. Closes on Escape and on a click elsewhere; `anchor` gets the focus back. */
 export function SessionList({ anchor, onClose }: { anchor: RefObject<HTMLElement | null>; onClose: () => void }) {
   const sessions = useChat((s) => s.sessions);
+  const providers = useChat((s) => s.providers);
   const activeId = useChat((s) => s.activeId);
   const statuses = useChat((s) => s.statuses);
   const pending = useChat((s) => s.pending);
@@ -125,6 +127,7 @@ export function SessionList({ anchor, onClose }: { anchor: RefObject<HTMLElement
               >
                 <div className="truncate">{title}</div>
                 <div className="flex gap-1.5 text-[11px] text-faint" title={s.cwd}>
+                  {s.provider && s.provider !== "claude" && <span className="shrink-0">{agentInfo(providers, s.provider).name}</span>}
                   <span className="truncate">{folderName(s.cwd)}</span>
                   <span className="shrink-0">{whenUsed(s.updatedAt)}</span>
                 </div>

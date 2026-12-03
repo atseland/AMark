@@ -148,9 +148,9 @@ fn skip_for(root: &Path, agent: bool) -> AppResult<Skip> {
     if !agent {
         return Ok(None);
     }
-    let boundary = crate::private_data::Boundary::current();
+    let boundary = crate::private_data::Boundary::for_agents();
     if boundary.covers_path(root) {
-        return Err(AppError::Invalid(format!("{} is inside AMark's own private data, which is not searched", root.display())));
+        return Err(AppError::Invalid(format!("{} is inside AMark's own private data or an agent's own folder, which is not searched", root.display())));
     }
     Ok(Some(Arc::new(move |p: &Path| boundary.is_place(p))))
 }

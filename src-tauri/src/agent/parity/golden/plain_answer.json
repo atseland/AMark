@@ -1,0 +1,22 @@
+{
+  "title": "Say hello. Briefly",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Say hello. Briefly.",
+      "kind": "user"
+    },
+    {
+      "text": "Hello from the agent.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

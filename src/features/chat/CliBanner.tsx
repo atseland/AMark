@@ -1,12 +1,13 @@
-/** Claude Code is missing or not signed in: what to do, with the command ready to copy. */
+/** The agent's program is missing or not signed in: what to do, with the command ready to copy. */
 import { useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { browserIpc, errorMessage } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
+import { activeAgent, agentNote, CLAUDE, signInAlso } from "./agents";
 import { useChat } from "./store";
 
-export const LOGIN_COMMAND = "claude auth login";
-export const INSTALL_URL = "https://claude.com/claude-code";
+export const LOGIN_COMMAND = CLAUDE.loginCommand;
+export const INSTALL_URL = CLAUDE.installUrl;
 
 function Command({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -37,26 +38,48 @@ export function CliBanner() {
   const checking = useChat((s) => s.checking);
   const rechecked = useChat((s) => s.rechecked);
   const check = useChat((s) => s.checkCli);
-  if (!cli || (cli.found && cli.loggedIn)) return null;
+  const agent = useChat(activeAgent);
+  if (!cli) return null;
+  // The version: refused, or untested. The same words for every agent (`provider::version`).
+  if (cli.found && (cli.refused || (cli.loggedIn && cli.note))) {
+    const refused = Boolean(cli.refused);
+    return (
+      <div className={`m-3 rounded-md border p-3 text-[12.5px] ${refused ? "border-warning bg-warning/10" : "border-line bg-bg"}`} data-testid="chat-cli-version" data-refused={refused}>
+        <div className={`mb-1 flex items-center gap-1.5 font-medium ${refused ? "text-warning" : "text-muted"}`}>
+          <Icon name="alert" size={13} />
+          {refused ? `This version of ${agent.product} cannot be used` : `${agent.product}: untested version`}
+        </div>
+        <p className="break-words text-muted">{cli.refused ?? cli.note}</p>
+        {refused && (
+          <button type="button" data-testid="chat-cli-check" disabled={checking} onClick={() => void check(true)} className="mt-2 min-h-6 rounded border border-control bg-bg px-2 py-0.5 text-[12px] hover:bg-hover disabled:opacity-60">
+            {checking ? "Checking…" : "Check again"}
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (cli.found && cli.loggedIn) return null;
   // Our own hints say what the steps below say; anything else is the reason the check failed.
-  const reason = cli.hint && !cli.hint.includes(LOGIN_COMMAND) ? cli.hint : null;
+  const reason = cli.hint && !cli.hint.includes(agent.loginCommand) ? cli.hint : null;
   return (
     <div className="m-3 rounded-md border border-warning bg-warning/10 p-3 text-[12.5px]" data-testid="chat-cli-banner">
       <div className="mb-1 flex items-center gap-1.5 font-medium text-warning">
         <Icon name="alert" size={13} />
-        {cli.found ? "Claude Code is not signed in" : "Claude Code was not found"}
+        {cli.found ? `${agent.product} is not signed in` : `${agent.product} was not found`}
       </div>
       {!cli.found && (
         <p className="text-muted">
           Install it from{" "}
-          <button type="button" data-testid="chat-cli-install" onClick={() => void browserIpc.openExternal(INSTALL_URL)} className="text-accent underline underline-offset-2">
-            claude.com/claude-code
+          <button type="button" data-testid="chat-cli-install" onClick={() => void browserIpc.openExternal(agent.installUrl)} className="text-accent underline underline-offset-2">
+            {agent.installUrl.replace(/^https:\/\//, "")}
           </button>
           , then sign in. In a terminal:
         </p>
       )}
       {cli.found && <p className="text-muted">Sign in by running this in a terminal:</p>}
-      <Command text={LOGIN_COMMAND} />
+      <Command text={agent.loginCommand} />
+      {signInAlso(agent.id) && <p className="mt-1 text-muted">Or {signInAlso(agent.id)}.</p>}
+      {agentNote(agent.id) && <p className="mt-1 text-muted">{agent.name} support is {agentNote(agent.id)}.</p>}
       {reason && <p className="mt-1 break-words text-muted">{reason}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" data-testid="chat-cli-check" disabled={checking} onClick={() => void check(true)} className="flex min-h-6 items-center gap-1.5 rounded border border-control bg-bg px-2 py-0.5 text-[12px] hover:bg-hover disabled:opacity-60">

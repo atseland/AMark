@@ -1483,3 +1483,265 @@ Verified: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1103 passed, 4 skipped), `
 Not verified: the real app was not launched (the Formatted and Source editors run in jsdom); PDF export (no typst here).
 
 Known, unchanged: a marker put between a thread's opening marker and its replies (possible by selecting in the Source view with markers shown) orphans those replies; a marker at the start of a line can split an inline code span that ran over several lines.
+
+## M8 P1 Foundation
+
+The seams for Codex (P2) and ACP / Gemini (P3). Claude is still the only agent offered.
+
+**What works**
+- **Provider** (`src-tauri/src/agent/provider/`): `Provider` (descriptor, consent path, models, locate, status, spawn, shutdown), `Connection` (encode, send, interrupt, close), `SessionLink` (events, own-tool approval, lost conversation) and `child` (process group, environment, owner-only MCP config, pipes, exit). The guarantees are written at the top of `provider/mod.rs`. Claude moved behind it: `process.rs` became `provider/claude.rs`, the briefing `briefing.rs`; `parser.rs` stays and defines the shared `Parsed` events.
+- **Host** (`agent/host.rs`): the session manager and the MCP server reach the app through the `AppHost` trait (implemented by Tauri's `AppHandle`), so tests run the real approval and dispatch code.
+- **Sessions**: migration 5 adds `agent_sessions.provider` and `consent_path`; existing chats are `claude` / `permission_hook`. The resume id keeps the column `claude_session_id`. A chat whose agent a build does not know is not run as Claude.
+- **Server-side consent**: `docs/SECURITY.md`, "Consent paths (M8)".
+- **Parity suite** (`agent/parity/`, unit-test module because it needs crate-private parts): 10 scenarios with golden transcripts (plain answer, thinking, AMark tool card with allow / deny / turn / always, site read until the turn ends, read-only and elevated shell, direct and `propose` writes, element-bound click, interrupt, follow-up during a turn, resume after restart) and 7 consent tests. The stub `claude` is a Python process that speaks stream-json and calls the real MCP server over HTTP. A new agent is one line in `parity::stubs`.
+- **UI**: agent picker on "+" when there is more than one entry, so a release with only Claude behaves as before; development builds (`pnpm tauri dev`) also list Codex and Gemini as "coming". Per-agent models, program status and wording (banner, placeholder, errors); a chat of another agent is named in the chat list. Comments by another agent are signed with its name unless the user set one. Settings > Tools has a section per agent (Claude's path moved into it).
+
+**Found and fixed**
+- Two chats starting their first process at the same moment could both try to create the marker file of the MCP config folder, and one failed with "File exists" (seen in the parallel tests).
+- The approval flow applied the "allowed without a card" rules for navigation and local images to any tool of that name. Claude has no such tool of its own; another agent's could have had. They now apply only to `mcp__amark__` names (test `an_agents_own_tool_is_not_taken_for_amarks_by_its_name`).
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1113 passed, 4 skipped), `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc 3.14 (575 library tests, 3 ignored; 144 `amark-cli` tests). The tests that existed before are unchanged apart from moving with their code and one path in `private_data::tests`. Real app (debug build with embedded frontend, isolated `HOME`, stub `claude`, local page, under the e2e lock): thinking, document tools, a shell card, a navigation card, an element-bound real click, capture and source tools, a comment signed "Claude", Settings > Tools, "+" without a picker, resume after a restart, database at v5, no frontend errors.
+
+**Not verified / limits**
+- No real `claude` session was run.
+- The server-side path has only run against an in-process stand-in; no agent uses it yet.
+- The picker was exercised in jsdom only (a built app never shows it with one agent).
+- The parity suite needs `python3`; the CI workflow was not run.
+- On the server-side path a call refused by the editor's accept gate raises no card (on Claude's path the card comes first).
+- The chat's error sentences are matched against Claude's error texts; P2 / P3 add their own where they differ. `crate::tools::KNOWN` still has no `codex` or `gemini`.
+
+
+## M8 P2 Codex
+
+The chat can run the user's own Codex (`codex app-server`, tested with **0.172.0**; another minor version is refused with a sentence).
+
+**What works**
+- `agent/provider/codex/`: `mod.rs` (process, handshake, turns, stop, approval tasks, status and `model/list`), `setup.rs` (version, permission profile and `config` override, the check of Codex's answer), `events.rs` (notifications and items -> `Parsed`), `requests.rs` (server requests -> AMark's approval flow).
+- Session: `initialize` / `initialized`, `account/read`, `config/read` (the user's MCP servers are switched off), `thread/start` or `thread/resume` (resume id = thread id) with the shared briefing as `developerInstructions`, AMark's MCP server with the bearer header (`required`, long tool timeout, no approval of Codex's own), `turn/start` (text, images as data URLs, attached text), `turn/interrupt`. No `sandbox` field: Codex does not take it together with a permission profile; the profile extends `:read-only`.
+- Mapping: `agentMessage` -> text, `reasoning` -> thinking, `commandExecution` -> `Bash {command}`, `fileChange` -> `Write` / `Edit` / `MultiEdit` (delete and move as the `rm` / `mv` command), `mcpToolCall` -> `mcp__amark__<tool>`, `webSearch` -> `WebSearch` / `WebFetch`, `imageView` -> `Read`; `thread/tokenUsage/updated` -> usage (no price, none shown); `turn/completed` (completed, failed, interrupted) -> one result.
+- Consent, read boundary and what is switched off: `docs/SECURITY.md`, "Codex (M8 P2)".
+- Parity: stub `codex app-server` (`agent/parity/stub_codex.py`, one line in `stubs()`); all ten scenarios give the unchanged golden transcripts. Five Codex-only tests (reason reaches the model, requests without a card, version and login sentences, status and models, a lost conversation).
+- UI: Codex in the picker ("Log in with `codex login` in Terminal."), its program in Settings > Tools, its models after the first status check.
+
+**Shared lines touched**: `Providers::standard` and its test (`provider/mod.rs`), `tools::KNOWN`, parity `mod` list and `stubs()`, `message::attachment_block` made `pub`, `ToolsSettings.tsx` (a label), `AgentPicker.tsx` (the login sentence), `chat/store.ts` (the provider list is read again after another agent's status check), `agents.test.tsx`. `agents.ts` and the golden files are unchanged.
+
+**Real Codex** (debug build with embedded frontend, isolated `HOME`, a `CODEX_HOME` in the scratch folder whose `auth.json` is a link to the user's own, which Codex only read: size and time unchanged; under the e2e lock). Nine short turns in a temp folder (more than planned: one was cut off by a mistake in the driver, and Codex twice declined to try what it knew would be refused):
+- status, login and the model list; a plain answer after a real call of `get_ui_state`; `ls` in the sandbox (no card);
+- `apply_patch` on an ordinary file: `Edit` card with the diff (screenshots light and dark), Allow, applied; resume after an app restart;
+- `apply_patch` on a `propose` file: blocked with Claude's message, file unchanged, the reason accepted by `turn/steer`;
+- reads of a file in AMark's data and one in Codex's folder through links in the chat's folder: "Operation not permitted" for `cat`, `head`, `view_image`, and for `cat` again after an allowed card to run it outside the sandbox. Asked with the real paths, Codex did not even try: it tells the model what the profile denies;
+- a command allowed outside the sandbox ran and reported its output.
+
+**Found and fixed in that run**: an allowed command that the sandbox still stopped got no `item/completed`, so its row read as done with no output. Calls without a reported end now end as an error that says so (`events::Translator::finish`).
+
+**Differences that remain** (the protocol's, not the chat's): read-only commands run without a card in the real Codex (the parity stub asks, as Codex does for what needs approval); Codex's web search does not ask; an applied change has no output ("Applied."); a declined request cannot carry words, so the reason follows as a note in the turn; Codex reports no price.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc 3.14.
+
+**Not verified / limits**
+- With the real Codex: no card for one of AMark's own tools (server-side path; covered with the stub), no Stop, no images or attachments, no web search, no `permissions` request or elicitation, no multi-file change, delete or move (the unified diff of an update was seen).
+- Whether an `allow` rule in the user's `rules/*.rules` keeps the read denials (the one attempt did not reach the rule).
+- A user's `mcp_servers.amark` entry with a `command` would make Codex refuse the conversation.
+- The next minor release of Codex is refused until it is tested and `setup::TESTED` raised.
+## M8 P3 ACP / Gemini
+
+Gemini CLI as a second agent, experimental, through a generic Agent Client Protocol (v1) client.
+
+**What works**
+- `agent/provider/acp`: `initialize`, `session/new` (cwd, the AMark MCP server as `type: "http"` with the bearer header), `session/load` for resume (replayed history ignored; a conversation the agent lost starts anew with the usual notice), optional `authenticate` (not used for Gemini), `session/prompt` (briefing as a leading text block on the first message of a conversation only), `session/update`, `session/request_permission`, `session/cancel` (open requests answered `cancelled`), `fs/read_text_file`, `fs/write_text_file`. No terminal capability. What one agent does differently is a `Dialect`.
+- `agent/provider/gemini.rs`: finds `gemini`, reads the ACP flag and the other options from `--help` (`--acp`, else `--experimental-acp`), the dialect, the folder-trust gate, the signed-in guess. Models: default, `gemini-2.5-pro`, `gemini-3.8-flash`, `gemini-3.5-flash-lite` (ACP names them only after a conversation is open).
+- The window: Gemini in the agent picker and Settings > Tools, marked experimental, "Run `gemini` once in Terminal to sign in, or set GEMINI_API_KEY" (an app started from the Dock sees the variable only if it is in its environment or in a `.env` Gemini loads).
+
+**Mapping**
+| ACP | chat |
+| --- | --- |
+| `agent_message_chunk` / `agent_thought_chunk` | text / thinking; a block ends at another kind, another `messageId`, a tool call, `usage_update` or the end of the turn |
+| `tool_call` `read` / `edit` / `search` / `execute` / `fetch` | `Read` / `Write` or `Edit` / `Grep`, `Glob`, `WebSearch` / `Bash` (only from a stated command) / `WebFetch` |
+| `delete`, `move`, others | own names (`Delete`, `Move`, the tool's): Allow / Deny for the one call |
+| calls of the `amark` server | `mcp__amark__<tool>` with the arguments and the result the MCP server saw |
+| `plan` | a `TodoWrite` row |
+| `stopReason` | one result per message; `end_turn` is success, the others are errors unless the user stopped |
+| usage | the tokens in the `session/prompt` answer and a cost from `usage_update`, when reported; nothing estimated |
+
+**The real program (Gemini CLI 0.72.0, installed in a scratch folder with an isolated `HOME`)**
+- Flag `--acp` (`--experimental-acp` is listed as deprecated). `initialize`: protocol 1, agent `gemini-cli` 0.72.0, `loadSession: true`, prompt capabilities image, audio, embeddedContext, MCP over http and sse. `authMethods`: `oauth-personal`, `gemini-api-key`, `vertex-ai`, `gateway`.
+- Signed out, `session/new` fails with `-32000` "Gemini API key is missing or not configured.". `session/load` of an unknown id: `-32603` with `data.details` "Invalid session identifier …". With only `GEMINI_API_KEY` set and no sign-in recorded, `session/load` is read from its source to answer "authentication required" (not run).
+- Found by running it against a scripted model, and handled: `tool_call` carries no `rawInput`; MCP servers connect only in a trusted folder (`--skip-trust`, gated); `read_file` reads the disk without `fs/*` (hence the sandbox); any error to its read before a write, "not found" included, is fatal (a missing file reads as empty); it runs commands it considers harmless without asking; permission options are `proceed_always` (`allow_always`), `proceed_once`, `cancel`.
+
+**Verification**
+- Parity: all ten scenarios (plain answer, thinking, AMark tool card, site read, shell tiers, file writes, bound click, interrupt, follow-up, resume) give the golden transcripts for the stub `claude` and the stub `gemini` (`parity/stub_gemini.py`, shaped as the real program sends). No golden file changed.
+- `parity/gemini.rs`: briefing once, lost conversation, sign-in message, writes nobody asked about, the private boundary over `fs`, deletes and sleights against protected files, a call at the MCP server before its report, Stop during a permission request.
+- Opt-in `real_gemini_with_a_scripted_model` (`AMARK_REAL_GEMINI=<gemini> cargo test real_gemini -- --ignored`): the real CLI, the real provider and MCP server, `parity/fake_gemini_api.py` as the model. Passed: text and thinking, AMark tool with card and row, new and changed file writes, a refused `propose` write, a denied replace, a shell card, Stop, both its read tool and `cat` stopped by the sandbox, resume after a restart.
+
+**Differences from a Claude chat**
+- Row results are what Gemini reports: nothing for a read, a write or a search.
+- A declined call of the agent's own tool: the row shows AMark's words, but the protocol has no room for them, so the model hears "canceled by the user".
+- Gemini gives up on an MCP call after 10 minutes (its default; `session/new` has no timeout field), so an AMark card left longer is cancelled; its HTTP client may give up sooner (not measured). Claude waits 12 hours.
+- Some commands run without AMark being asked, and the user's own Gemini allow rules apply.
+- A folder with its own `.gemini` or `.env` needs to be trusted in Gemini first.
+- Shell commands cannot reach AMark's data, so an `amark` command that needs it (approval store, endpoint) is expected to fail in a Gemini chat, a pre-commit `amark check` included (not run); a program that sandboxes itself cannot start inside the sandbox.
+
+**Not verified**
+- A real Gemini account or model (so: how a model copes with the briefing's `mcp__amark__` names, which Gemini calls `mcp_amark_`), OAuth sign-in, images.
+- The app window with Gemini (picker and banner are covered by component tests only).
+- Older Gemini versions, `--experimental-acp` builds, any other ACP agent.
+
+
+## M8 Security
+
+Consent made the same for the three agents, and the ways round it that the agents' own
+configuration offered closed. The rules, the findings table (S1 to S8) and what is not covered
+are in `docs/SECURITY.md` ("Consent paths", "Codex", "ACP agents: Gemini", "Protected names",
+"Shell tier rules", "Findings of the M8 security round").
+
+**What changed**
+- **One rule for commands** (decided by the orchestrator): a command in AMark's read-only tier
+  (`agent/shell.rs`, unchanged) runs without a card for Claude, Codex and Gemini; every other
+  command has its elevated card each time. The "Allow read-only commands until the agent
+  finishes" card and its permission are gone (`manager::request_approval`, `cards.rs`, the
+  chat's `approvalText.ts`). The row shows the command.
+- **The agents ask AMark about every command.** Codex: `approvalPolicy: untrusted` instead of
+  `on-request` (0.172 then asks also for `ls`; before, it ran anything in its sandbox unasked).
+  Gemini: AMark's rules in the policy engine's admin tier (`--admin-policy`), above the user's
+  allow rules, `tools.allowed` and `yolo`; not started without them or where system-wide
+  policies would make Gemini ignore them.
+- **Web search** without a card for all (a query only; `WebFetch` and the browser tools keep
+  theirs). For Claude the `approve` tool answers; `WebSearch` is not pre-allowed on the command
+  line, so nothing about `WebFetch` can widen with it.
+- **Codex's permission profile has a new name per conversation**, and the answer must report it.
+- **`amark check` works inside both sandboxes**: three folders of the approval store are
+  readable there (`guard::store::read_by_check`), nothing is writable.
+- **`.codex` is a protected name; a write to `.env` is elevated.**
+- **A user's own `mcp_servers.amark`** in Codex is said in a sentence; in Gemini the session's
+  server replaces it.
+- The note added to a Codex turn after a refusal is one bounded line.
+- `acp::start` takes a cleanup (the rules folder goes with the process); `acp::sandbox::Limits`.
+
+**Per item**
+1. Read-only commands, one rule: done as above. Parity golden `shell_tiers.json` rewritten (three
+   stubs, same transcript: `ls`, `ls -a` no card; `cat notes.md`, `rm -rf build`, `touch made`
+   a card each); new `web_search.json`.
+2. The agents' own auto-approval:
+   - *Codex 0.172, real program.* `on-request`: `cat <file outside the folder>` ran without a
+     request. `untrusted`: `ls`, `cat a.md`, `python3 -c …`, `wc -l a.md` each came as
+     `item/commandExecution/requestApproval`, and an accepted command still ran sandboxed
+     (python could not write its cache). A user rule `prefix_rule(pattern=["cat"],
+     decision="allow")`: the command runs without a request but inside the sandbox: `cat` through
+     a link into a denied folder and `touch` gave "Operation not permitted", also with
+     `require_escalated` (twice). So user rules do not lift the read denials or the read-only
+     limit; they do skip AMark's card (left open, as Claude Code's own allow rules do).
+     A user `config.toml` with `[permissions.amark.filesystem] "<denied>/s.txt" = "read"`:
+     `codex sandbox` printed the denied file; with another profile name, "Operation not
+     permitted". Fixed with the random name.
+   - *Gemini CLI 0.72.0, real program, scripted model.* Default: `cat a.md` and `grep -r hello .`
+     ran without a request; `cat a.md; echo hi && id`, `cat ../outside.txt`, `touch x`,
+     `web_fetch`, `write_file` asked; `google_web_search` did not. With `~/.gemini/policies`
+     allowing the tools, or `tools.allowed` plus `defaultApprovalMode: yolo`: `touch x` ran
+     without a request (and `web_fetch` with the policy); a write still reached AMark's
+     `fs/write_text_file`. A folder's `.gemini` settings and policies had no such effect in that
+     run (and AMark does not start Gemini in such a folder unless the user trusted it). With
+     AMark's admin policy on top of both homes: every command, write and fetch asked; reads,
+     the web search and `update_topic` did not.
+3. Web search: done; parity scenario for the three stubs; real Gemini and real Codex do not ask.
+   Not run: a real `claude` web search (it would write into `~/.claude`).
+4. `amark check` in the sandboxes: with the real `amark` CLI, a repository with a `propose` file
+   and an approval record. `codex sandbox` with the data folder denied: the check refuses the
+   approved change; with the three folders readable: it passes; a capture, `endpoint.json` and a
+   proposal: "Operation not permitted"; a write into `policy/approvals`: refused. The same four
+   results under `sandbox-exec` with the profile AMark writes for Gemini.
+5. A user's own `amark` server: Codex refused with "url is not supported for stdio" (real
+   program); now AMark's sentence comes first. Gemini: read from its source
+   (`newSessionConfig`), the session's entry replaces the settings' entry of that name.
+6. Audit: see the findings table and "Looked at and left as it is" in `docs/SECURITY.md`. New
+   test over HTTP for a card whose MCP client gave up (withdrawn on `notifications/cancelled`,
+   a later answer finds nothing; a request that is only dropped leaves the card until the turn
+   ends). The `sandbox-exec` profile holds for another letter case, `/System/Volumes/Data`, a
+   link, and refuses making a hard link to a private file.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1118 passed, 4 skipped), `cargo
+clippy --all-targets -- -D warnings`, `cargo test` with pandoc (library and `amark-cli` tests
+pass: 631 library tests, 5 ignored; 144 `amark-cli` tests). Opt-in, both passed:
+`AMARK_REAL_GEMINI=… cargo test real_gemini -- --ignored` (home folder with allow-everything
+policies and `yolo`: cards for `touch`, `rm`, `cat`; none for `ls -a` and the web search; both
+reads of AMark's file stopped by the sandbox) and `AMARK_REAL_CODEX_HOME=… cargo test real_codex
+-- --ignored` (the real provider and MCP server, one turn: `ls` without a card, `cat notes.md`
+with one). The user's `~/.codex/auth.json` was only read (size and time unchanged); `~/.claude`,
+`~/.codex` and `~/.gemini` were not written.
+
+**Not verified / left open**
+- No run in the app window in this round (the provider, MCP server and approval code ran in the
+  test harness with the real programs); no screenshots.
+- A real `claude` session (web search, a tier command through `approve`): covered by the stub.
+- Codex: the user's allow rules and hooks still apply (inside the sandbox for commands). A
+  project's `.codex/config.toml` in a folder the user trusted in Codex was not run; what it can
+  set beyond the profile (features, hooks, `notify`) is the user's trust decision in Codex.
+  Commands the sandbox stops are not always reported as items (no row).
+- Gemini: a real account or model; `--experimental-acp` builds (they need `--admin-policy` too,
+  else AMark refuses); system settings of an administrator; the 10-minute MCP limit.
+- A card left open by a client that drops its request without cancelling.
+- A link swapped between a write's card and the write (`fs/write_text_file`).
+## M8 Hardening
+
+Parity and robustness of the three agents (Claude Code, Codex, Gemini CLI), on top of P1–P3. The parity suite now has 15 golden scenarios (was 10); all give the same transcript for stub `claude`, `codex` and `gemini`.
+
+**1. Row texts.** A finished call of an agent's own file or web tool reads in AMark's words for every agent (`items::result_line`): "Read <path>.", "Wrote <path>.", "Edited <path>.", "Searched files for “…”.", "Looked for files matching …", "Searched the web for “…”.", "Fetched <url>.". Claude Code's own text for these varies (a sentence, the file's numbered lines, search results), Codex reports nothing for an applied change ("Applied." is gone), Gemini nothing for a read, write or search. Only the row changes; the model hears what its agent tells it. Commands keep their output, AMark's tools their result, errors their reason. Also: a Codex command that Codex itself describes as nothing but a read of one file or a search (`commandActions`) is a `Read` / `Grep` row, as Claude's tools make (any approval request about it is still about the command; seen with the real Codex: its `sed`/`cat` reads now read "Read notes.md"); an ACP `delete` / `move` with known files is the `rm -- …` / `mv -- …` command, as Claude and Codex show them (card and edit policy judge the command; without files the old `Delete` / `Move` names stay), and its row prints nothing, as that command. New scenarios: a read, a change of several files (one card covers both with "until the agent finishes"; Codex's one `apply_patch` gives the same rows and cards as two calls), a delete and a move (and a denied delete), a web search, the agent dying mid-turn. The transcript now orders a card right after its row, as the chat folds it in (Codex announces all rows of a patch before the first card). **Web search** (TODO for the merge with the security stream): Claude Code asks about its web search today, Codex and Gemini do not; the scenario answers a card where one comes and leaves it out (`IfAsked`), so it holds before and after that stream makes web search card-free.
+
+**2. The deny reason reaches the model.** ACP's permission answer has no room for words, and a second `session/prompt` during a turn would abort the running one in Gemini CLI (`zedIntegration`). So AMark's reasons for calls it declined through a permission request (user's Deny, edit policy, private data, a command elsewhere) are the first block of the next message, marked "AMark (a note of the app, not typed by the user) …", once each, at most five, AMark's own sentences only (`acp::unheard_note`). Claude's model gets them in the tool result, Codex's through `turn/steer` in the same turn; Gemini's model one message later. A write AMark refuses through `fs/write_text_file` already carried the reason in the error.
+
+**3. Waiting cards.** Gemini CLI's MCP timeout cannot be raised by AMark: the servers of ACP's `session/new` have no timeout field and replace a settings entry of the same name with its timeout (read in 0.72.0's `newSessionConfig`; `MCP_DEFAULT_TIMEOUT_MSEC` = 10 min), and AMark does not write Gemini's settings. So `Provider::card_wait` lets an agent shorten AMark's wait: a Gemini card ends after 9 minutes, a minute before Gemini would give up, Claude and Codex keep 12 hours. Every card says when it ends, in the same words: "If nobody answers by 14:32, this request ends and the agent is told." (`expiresAt` on the item). The expired message no longer names a duration. Tested: a Gemini card (own command and AMark tool) expires, the rows say so, an answer after the end returns false and changes nothing (no click, no permission).
+
+**4. Protocol drift.** One rule for Codex and Gemini (`provider::version`): the tested minor version runs (Codex 0.172, Gemini CLI 0.72); a newer one runs after a real check of what AMark uses of its protocol and the chat says once "Codex 0.180.2 has not been tested with AMark (tested with 0.172.0). It passed AMark's check of the protocol, so chats run; if something does not work, install Codex 0.172.0 or update AMark."; an older one, an unreadable one, or a newer one that fails the check is refused with what to do. The checks: Codex: `codex app-server generate-json-schema` into a temporary folder, then the methods AMark sends, the notifications it reads, the requests it answers, the decisions it gives and the parameters it sets must all be there (`setup::missing_in_schema`; 40 ms; passes against the real 0.172.0, `real_codex_schema_has_what_amark_uses`); Gemini: an `initialize` in the chat sandbox before the first chat (protocol version 1, MCP over HTTP; `acp::missing`). `CliStatus` carries `tested` / `note` / `refused`; the agent picker shows the note under the agent and disables a refused one, the chat's banner shows either (same component, same words). Claude Code has no version gate (stream-json, unchanged since M2).
+
+**6. Robustness** (`parity/robust.rs`, `parity/drift.rs`, golden `crash`): the process dying mid-turn gives one error "The agent process ended unexpectedly (exit code 3)." and the next message continues the conversation, identical for all three. The sign-in running out mid-session gives one error the window words as "<product> could not sign in. Run `<login>` in a terminal[, or set GEMINI_API_KEY], then try again." (Gemini's "not signed in" was not recognised before), and the next message works. A chat resumed after its program went away says "<product> was not found. Install it (<url>), then sign in with `<login>` in a terminal." (one `Descriptor::not_found` for all; a program given by path that is gone now reads as not found) and continues the conversation once the program is back. Another program chosen in Settings > Tools while a chat's process runs used to be ignored until the app restarted: the process is now restarted (resuming) at the next message when `locate` names another program, for every agent; a program that is gone keeps the running process.
+
+**5. Real Codex 0.172.0** (debug build with embedded frontend, isolated `HOME`, `CODEX_HOME` in the scratch folder whose `auth.json` links to the user's own: size and time unchanged after the runs (4394 bytes, Nov 30); under the e2e lock; the window driven through its DOM by `AMARK_EVAL`, screenshots with `screencapture -l` of the AMark window). Passed: `browser_navigate` card (server-side path) allowed, then for another site denied ("AMark denied navigation …", row "Denied by you"); `apply_patch` Edit card allowed; one `apply_patch` adding `a.md`, deleting `b.md`, moving `c.md` to `d.md`: three cards (Write, `rm --`, `mv --`), files right; a pasted image ("Red"); Stop during `sleep 60` ("Stopped."); a follow-up queued during a turn sent after it. Found: Codex declines to try a patch it believes the read-only sandbox forbids unless told approval will be asked (a prompt matter, the profile and approval policy are unchanged). The same two cards under Claude stub, real Codex and Gemini stub: `docs/media/m8-hardening/edit-card-side-by-side.png`, `nav-card-side-by-side.png` (identical but for the time each card ends and the conversation above).
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1122 passed, 4 skipped), `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc (641 library tests, 5 ignored; 144 `amark-cli`), `AMARK_REAL_CODEX=… cargo test real_codex_schema -- --ignored`.
+
+**Not verified / limits**
+- No real Gemini account: the deny note in the next message, the 9-minute card and the untested-version check ran against the stub only; whether Gemini's HTTP client gives up before 10 minutes is still not measured.
+- Real Codex: no newer minor version was available, so the drift path ran against the stub's schema only (the real 0.172 schema passes the check); no sign-in expiry, no crash, no `permissions` request or elicitation.
+- Gemini's model hears a decline one message later than Claude's and Codex's; if the user sends nothing more, it never does.
+- A Codex read row hides the exact command (`sed -n …`) behind "Read <file>"; the command is still on a card if one comes.
+- Shared files touched: `items.rs` (result line, `expires_at`), `manager.rs` (card wait, `notice_once`, restart on another program), `approvals.rs` (one sentence of the expired message), `provider/mod.rs` (`card_wait`, `Descriptor::not_found`, `CliStatus.compat`), `ApprovalCard.tsx`, `approvalText.ts`, `AgentPicker.tsx`, `CliBanner.tsx`, `errors.ts`, `types.ts`, parity stubs and goldens (`file_writes.json` changed: "written" → "Wrote $WS/notes.md.").
+
+## Review fixes (M8) robustness
+
+Three findings of an independent review, each confirmed with a test that failed first.
+
+**1. Output without a line end grew without bound (MEDIUM).** Every reader of an agent's output (`child.rs` stdout and stderr, used by all three providers including Claude's stream-json; Codex's short-lived `ask`; ACP's `probe`) used tokio's `lines()`, which keeps a line until its end. A program that writes without one filled AMark's memory, and the turn never ended (red: the new golden `too_large` hung for 30 s with the old reader). Now `child::Frames` reads lines of at most `child::MAX_FRAME` = 64 MiB: a longer one is reported as soon as the limit is passed, without waiting for an end that may never come, and its rest is skipped without being kept. Why 64 MiB: the longest line in a month of Claude Code transcripts on this machine is 3.0 MB (a screenshot read back), the whole largest Codex conversation file 1.4 MB (what `thread/resume` answers with), and a request to the models carries at most 32 MB (a PDF), about 43 MB as base64. A stdout line over it ends the process (`SIGKILL` to its group: the protocol cannot go on without that message, which may be an answer or the end of the turn); the turn ends once, through the exit, with "The agent sent a message too large for AMark to read (over 64 MB), so AMark ended it. Send your message again to continue the conversation." (`child::TOO_LARGE`, same for all), and the next message continues the conversation. A stderr line is cut at 8 KiB (it only explains errors). Also: bytes that are not UTF-8 no longer end the reading (`lines()` stopped at the first one and the turn hung).
+
+**2. A lost conversation (MEDIUM).** The three did three things when the conversation to continue was gone: Claude Code (2.1.333, checked with the real CLI: stderr "No conversation found with session ID: …", then at once, before reading any message, an error `result` with `num_turns: 0` naming it in `errors`, exit 1) showed a notice and "The agent stopped unexpectedly", the message lost; Codex a notice and "Send the message again"; Gemini a notice and the message sent into a new conversation that never saw the earlier one. Now one rule (`provider` notes, "Conversations the agent lost"): `SessionLink::conversation_lost` drops the stored id and marks the turn as ended early (`manager::Ended`); whichever comes first of the agent's error result, the exit, or the failed start then shows "The agent could not continue the earlier conversation, so this message was not sent. Send it again to start a new conversation." (`provider::CONVERSATION_LOST`) once, instead of its own words; Gemini no longer opens a new session in its place; a process that ended a turn that way is not given the next message (Claude Code is exiting: the next message raced into the dying process, "exit code 1"); the next message (or Retry) starts a new conversation with the briefing. Claude's loss is read from the result on stdout (in order with the turn), stderr still counts. The stubs can forget their conversations (`forget` next to them; a new conversation then gets a new id), and the golden `conversation_lost` holds for all three.
+
+**3. The transcript folded refused cards (LOW).** The parity normaliser moved every card with a row into that row, but the chat (`renderItems`) leaves a `blocked` card (refused by the edit policy) where it came, so a golden could hide a difference in where a refusal shows. `parity::scenarios::folded` is now the chat's rule, documented on both sides (change them together), with a unit test on each side (a refusal reported before its row stays before it). No golden changed. New test `a_change_of_several_files_with_one_refused_by_the_policy`: Codex announces both rows of its patch before any card, Claude Code one call at a time, and for all three the refusal shows right after the refused row. It is not a golden on purpose: Codex's `apply_patch` is one call, applied whole or not at all, so when the policy refuses one file the other is not written either (its row: "Not applied: another part of the same change was not allowed."), while Claude Code and Gemini write it. The model is told why and can write that file alone; AMark cannot accept part of a Codex patch.
+
+**How verified**: red first on the old code (production files reverted, constants only): `conversation_lost` (Claude: notice + "exit code 1", Codex and Gemini differing), `too_large` (turn never ended), `a_refusal_stays_where_it_came_as_the_chat_shows_it` ([2, 1, 3]). Then `pnpm typecheck`, `pnpm lint`, `pnpm test` (1123 passed, 4 skipped), `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc (654 library tests, 6 ignored; 144 `amark-cli`).
+
+**Not verified / limits**
+- Real Codex and Gemini were not run for a lost conversation or an oversized message (stubs only). The Codex words ("no rollout found", "thread not found") and Gemini's (`Invalid session identifier`) are the ones matched before.
+- A real Codex patch refused in part by the policy: seen only with the stub (the outcome is AMark's own decision, the same code path as the real run of M8 Hardening).
+- An oversized message while no turn runs ends the process silently; the next message resumes.
+- Shared files touched: `manager.rs` (`Ended`, `take_ended`, `end_turn_early`, the notice of a lost conversation removed), `turn.rs` (`Machine::turn`), `provider/mod.rs`, `child.rs`, `claude.rs`, `codex/mod.rs` (handshake error, `ask`), `acp/mod.rs` (handshake after a failed `session/load`, `probe`; not near the write-approval binding), parity stubs, `ItemViews.tsx` (comment) and its test.
+## Review fixes (M8) security
+
+Six findings of an independent review of the M8 code, each confirmed with a failing test before its fix, all fixed. The rules are in `docs/SECURITY.md` ("Findings of the M8 review (security)", R1 to R6, and the sections it points to). Every boundary added holds for Claude Code, Codex and Gemini alike where the agent has such a boundary at all.
+
+**Per finding**
+1. **R1, the shell wrapper of a Codex command** (`codex/events.rs`). Confirmed: `unwrap_shell("sh -c 'ls -a'")` gave `ls -a`, which is in the read-only tier, so a project file named `sh` would have been started without a card. Fix: the wrapper is taken off only when the first word is exactly `/bin/sh`, `/bin/bash` or `/bin/zsh` (there is no `/usr/bin` form of them on a Mac); any other line is judged whole and shown whole. Real Codex 0.172, one conversation through the provider: `ls` (sent as `/bin/zsh -lc ls`) ran without a card, `cat notes.md` had its card.
+2. **R2, the agents' own folders** (`private_data.rs`: `agent_homes`, `closed_to`, `Boundary::for_agents`, `folder_open_to`). Confirmed: nothing closed `~/.codex` to Gemini's sandbox or `~/.gemini` to Codex's, Claude's deny rules named only AMark's data, and AMark's own reading tools and `fs/*` took any of them. Fix: one list of the places of the three programs (with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, gcloud's application default credentials and `GOOGLE_APPLICATION_CREDENTIALS`); the manager hands every agent "AMark's data + the other agents' places + its own sign-in files" as `SpawnRequest::private`, which becomes Claude's deny rules, Codex's `deny` entries and the ACP sandbox profile; AMark's own tools (bridge, list and search walks, browser pages, `fs/*`, Codex file changes, cards, the tier) use `Boundary::for_agents`, which closes all three to every agent. A chat whose folder lies inside another agent's folder is not started with that agent, with a sentence. Real programs: under `sandbox-exec` and under `codex sandbox` 0.172, `cat` of `.claude/.credentials.json`, `.claude.json`, `.codex/auth.json` and `.gemini/oauth_creds.json` (stand-ins in a scratch home) gave "Operation not permitted", except Gemini's own under Gemini's sandbox; the real Gemini CLI 0.72.0 with a scripted model: its own `read_file` (no card) of a stand-in Codex `auth.json` failed with `EPERM`, and so did an allowed `cat`. The Keychain is not a file: a command that reads an item (`security`) has an elevated card.
+3. **R3, the approval store in the sandboxes** (`guard/store.rs`: `VIEW_ENV`, `Store::open_view`, `for_check`, `view_roots`). Confirmed: both sandboxes left `policy/approvals`, `removals` and `last-valid` of the shared store readable. Fix: the shared store is closed; per chat AMark keeps `policy/views/<hash of the chat>` with copies of the records of files inside the chat's folder and its project, updated at start, before each message and on every record the app writes; the agent's process gets `AMARK_CHECK_STORE` (Codex also through `shell_environment_policy.set`), its sandbox may read that folder only, and `amark check` and the mode lookup read it when it is a real folder directly in AMark's `policy/views` with a hex name (a made-up folder is ignored). Nothing is recorded through a copy. The app itself ignores the variable. `read_by_check` is gone. Real programs (`real_check_runs_on_a_chats_view_in_both_sandboxes`, the real `amark` tool, `sandbox-exec` and `codex sandbox` 0.172, 15 and 15 cases): the approved change of the chat's project passes (exit 0); without the variable, in another project and with a made-up copy the check refuses (exit 1); both records of the shared store, a captured page and another file in `policy` are unreadable; the copy is readable, cannot be written, and the folder of copies cannot be listed.
+4. **R4, a link swapped while a write's card waits** (`cards::WriteBinding`, `manager::request_approval`, `acp/files.rs::write`, `acp/mod.rs`). Confirmed with the Gemini stub: `link.md` led to `notes.md` when the card came, to a file outside the folder when it was answered, and the approved text was written there. Fix: the approval carries the resolved file and what the card said of it; the answer counts only while both still hold (every agent; Claude Code and Codex write by themselves after it), and AMark's own write for an ACP agent resolves again, requires the same file and the same verdict (folder, settings folders, `.env`, AMark's data), asks the edit policy for path and file, and writes to the resolved file without following a link that appeared since. Otherwise: "… Nothing was written. Ask again …".
+5. **R5, a chat opened inside a settings folder** (`cards::warning`). Confirmed: with the chat's folder `<project>/.codex`, a write of `config.toml` had no warning. Fix: the protected names are looked for in the whole resolved destination.
+6. **R6, Gemini's isolation flags** (`gemini.rs::REQUIRED`, `offers`). Confirmed: without `--extensions` in `--help` the arguments came back without it. Fix: `--admin-policy`, `--allowed-mcp-server-names` and `--extensions` are required at the check of a newer version and at every start; a flag is one of exactly that name. Real `gemini --help` 0.72.0 lists all three.
+
+**Also touched**: the refusal sentences now name the agents' folders beside AMark's data (`acp/files.rs::PRIVATE`, `mcp/mod.rs`, `bridge/scope.ts`, `codex/requests.rs::CLOSED`, the card warning); `codex::setup` is visible inside the crate (for the real-sandbox test); the opt-in `real_codex_asks_amark_about_every_command` expected a `Bash` row for `cat notes.md`, which has been a `Read` row since M8 Hardening (the assertion was stale; the card is still about the command).
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1122 passed, 4 skipped), `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc (658 library tests, 7 ignored; 146 `amark-cli`). Opt-in, all passed: `AMARK_REAL_CLI=… AMARK_REAL_CODEX=… cargo test real_check -- --ignored`, `AMARK_REAL_GEMINI=… cargo test real_gemini -- --ignored` (scratch-installed 0.72.0, scripted model, a home folder of its own), `AMARK_REAL_CODEX_HOME=… cargo test real_codex_asks -- --ignored` (two runs, one turn each on the account). `~/.codex/auth.json` was only read by Codex through a link in a scratch `CODEX_HOME` (4394 bytes, same modification time before and after); `~/.claude`, `~/.codex` and `~/.gemini` (which does not exist here) were not written; no test writes into AMark's real data folder (the copies of a test run lie in its temporary folder).
+
+**Not verified / left open**
+- No run in the app window in this round, no screenshots: the manager, providers, MCP server and approval flow ran in the test harness, with the real programs where named above.
+- Claude Code's part of R2 and R3 (deny rules for the other agents' folders, the variable in its environment) ran against the stub; a real `claude` would write into `~/.claude`. Its commands have no sandbox, so a command the user allows can still read anything.
+- Real Gemini: no account; an `amark check` started by Gemini's own shell tool was not run (the same profile was run with `sandbox-exec` directly). Whether Gemini CLI hands `AMARK_CHECK_STORE` on to its shell commands under every setting is not measured; without it the check refuses (fails closed).
+- Costs: a chat opened inside a settings folder, or a worktree below one (`.claude/worktrees`), asks for every write (R5); with a login shell that is not one of the three system shells, every Codex command has a card (R1); AMark's own document tools no longer open files in any agent's folder, also for that agent (R2: `~/.claude/CLAUDE.md` in a tab is closed to the document tools; the agent's own `Edit` asks with a card); a check in another project than the chat's refuses, as does one about a protected link's target outside the project (R3).
+- Not closed: Keychain items and keys in environment variables; Gemini CLI's own tools reading its own folder; a folder on a write's way replaced by a link in the instant between AMark's last look and the write.
+- Files shared with the parallel robustness stream were touched away from its places: `codex/mod.rs` (the `setup` module's visibility, the spawn command, the `closed_places` call), `acp/mod.rs` (permission, write and grant code; not the handshake), `parity/gemini.rs`, `parity/codex.rs` (one assertion), new `parity/closed.rs`. `provider/child.rs` and `parity/scenarios.rs` were not touched.

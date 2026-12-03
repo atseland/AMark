@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { formatKey, mainKey, matches } from "../../app/keymap";
 import { Icon } from "../../components/Icon";
-import { ALWAYS_LASTS, agentInput, cardOf, context, headline, partsText, payload, readsSite, readsWhat, unsure, visible, type Part } from "./approvalText";
+import { ALWAYS_LASTS, agentInput, expiresWords, cardOf, context, headline, partsText, payload, readsSite, readsWhat, unsure, visible, type Part } from "./approvalText";
 import { focusTab } from "./focusTab";
 import type { ApprovalChoice, ChatItem, DiffLine } from "./types";
 
@@ -254,6 +254,11 @@ export function ApprovalCard({ item, onRespond }: { item: ChatItem; onRespond: (
       {card.allowTurn && !site && (
         <div className="mt-1 text-[11.5px] text-muted" data-testid="approval-turn">
           “Allow” lets the agent read this site until it finishes this turn.
+        </div>
+      )}
+      {item.expiresAt !== undefined && (
+        <div className="mt-1 text-[11px] text-faint" data-testid="approval-expires">
+          If nobody answers by {expiresWords(item.expiresAt)}, this request ends and the agent is told.
         </div>
       )}
       <div className="mt-1 hidden text-[11px] text-faint group-focus-within/card:block" aria-hidden="true">

@@ -56,6 +56,11 @@ export function rowWords(item: ChatItem, card?: ChatItem): RowWords {
       return file("Edited", "Edit", path, "the open document");
     case "insert_text":
       return file("Added text to", "Add text to", path, "the open document");
+    // An ACP agent's own tools without a Claude counterpart.
+    case "Delete":
+      return file("Deleted", "Delete", path, "a file");
+    case "Move":
+      return file("Moved", "Move", path, "a file");
     case "insert_image":
       return file("Inserted an image into", "Insert an image into", path, "the open document");
     case "propose_edit":

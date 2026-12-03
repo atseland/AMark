@@ -6,7 +6,7 @@ import { toolLabel } from "./itemState";
 import { Markdown } from "./Markdown";
 import { chatImageUrl } from "./store";
 import { AnsweredCard, clipResult, ToolRow, type RowContext } from "./ToolRow";
-import type { ApprovalChoice, ChatItem, ImageRef } from "./types";
+import type { AgentInfo, ApprovalChoice, ChatItem, ImageRef } from "./types";
 
 function StoredImage({ sessionId, image }: { sessionId: string; image: ImageRef }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -95,8 +95,8 @@ function BlockedItem({ item }: { item: ChatItem }) {
   );
 }
 
-export function ErrorItem({ item }: { item: ChatItem }) {
-  const { message, details } = friendlyError(item.text ?? "");
+export function ErrorItem({ item, agent }: { item: ChatItem; agent?: AgentInfo }) {
+  const { message, details } = friendlyError(item.text ?? "", agent);
   return (
     <div className="rounded border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[12.5px] select-text" data-testid="chat-error" role="alert">
       <div className="flex gap-1.5 break-words text-danger">
@@ -121,12 +121,16 @@ export function NoticeItem({ item }: { item: ChatItem }) {
 
 export interface TranscriptContext extends RowContext {
   sessionId: string;
+  /** The chat's agent, named in its errors (Claude when not said). */
+  agent?: AgentInfo;
   respond: (approvalId: string, c: ApprovalChoice) => void;
 }
 
 /**
  * The transcript as rows: a card that waits stands on its own; an answered one is folded into the
- * row of the call it was about.
+ * row of the call it was about; a card the edit policy refused (`blocked`) and one without a row
+ * stand where they came. The parity suite's transcript applies the same rule (`folded` in
+ * `src-tauri/src/agent/parity/scenarios.rs`): change both together.
  */
 export function renderItems(items: ChatItem[], ctx: TranscriptContext) {
   const calls = new Set(items.filter((i) => i.kind === "tool" && i.toolUseId).map((i) => i.toolUseId!));
@@ -154,7 +158,7 @@ export function renderItems(items: ChatItem[], ctx: TranscriptContext) {
         if (item.status === "pending") return <ApprovalCard key={`${ctx.sessionId}-${item.id}`} item={item} onRespond={ctx.respond} />;
         return item.toolUseId && calls.has(item.toolUseId) ? null : <AnsweredCard key={item.id} item={item} {...rows} />;
       case "error":
-        return <ErrorItem key={item.id} item={item} />;
+        return <ErrorItem key={item.id} item={item} agent={ctx.agent} />;
       case "notice":
         return <NoticeItem key={item.id} item={item} />;
     }

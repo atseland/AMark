@@ -1,0 +1,77 @@
+{
+  "title": "Start a draft and update the notes",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Start a draft and update the notes",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/draft.md",
+        "content": "draft\n"
+      },
+      "result": "Wrote $WS/draft.md.",
+      "isError": false
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "file": {
+          "path": "$WS/draft.md",
+          "name": "draft.md",
+          "outside": false,
+          "exists": false,
+          "more": 0
+        },
+        "turnScope": "changes to files in workspace"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/draft.md",
+        "content": "draft\n"
+      },
+      "status": "allowed",
+      "permission": {
+        "withdrawn": false,
+        "label": "change files in workspace"
+      }
+    },
+    {
+      "permission": {
+        "withdrawn": false,
+        "label": "change files in workspace"
+      },
+      "kind": "tool",
+      "toolUseId": "tool-2",
+      "name": "Edit",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "old_string": "old\n",
+        "new_string": "new\n"
+      },
+      "result": "Edited $WS/notes.md.",
+      "isError": false,
+      "status": "done"
+    },
+    {
+      "text": "Both changed.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "draft.md": "draft\n",
+    "notes.md": "new\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

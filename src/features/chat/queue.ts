@@ -1,6 +1,6 @@
 /** Pure rules of the chat list: waiting cards, queued messages, empty chats. */
 import type { PendingImage } from "./images";
-import type { ChatItem, SessionRow } from "./types";
+import type { AgentId, ChatItem, SessionRow } from "./types";
 import type { PendingAttachment } from "./composerStore";
 
 export type PendingByChat = Record<string, string[]>;
@@ -46,11 +46,11 @@ export function holdsQueue(items: ChatItem[]): boolean {
 }
 
 /** An empty chat to show instead of making another: the current one first, else the newest. */
-export function reusableChat(sessions: SessionRow[], items: Record<string, ChatItem[]>, activeId: string | null, folder: string | null): string | null {
+export function reusableChat(sessions: SessionRow[], items: Record<string, ChatItem[]>, activeId: string | null, folder: string | null, agent: AgentId = "claude"): string | null {
   const trim = (p: string) => p.replace(/(?!^)\/+$/, "");
   // A title (given by hand, or taken from the first message) or any trace of a turn means it was used.
   const empty = (s: SessionRow) =>
-    !s.title && !s.claudeSessionId && !s.lastUsage && s.totalCostUsd === 0 && (items[s.id]?.length ?? 0) === 0 && (folder === null ? /^\/(Users|home)\/[^/]+\/?$/.test(s.cwd) : trim(s.cwd) === trim(folder));
+    (s.provider === undefined ? "claude" : s.provider) === agent && !s.title && !s.claudeSessionId && !s.lastUsage && s.totalCostUsd === 0 && (items[s.id]?.length ?? 0) === 0 && (folder === null ? /^\/(Users|home)\/[^/]+\/?$/.test(s.cwd) : trim(s.cwd) === trim(folder));
   const active = sessions.find((s) => s.id === activeId);
   return (active && empty(active) ? active : sessions.find(empty))?.id ?? null;
 }

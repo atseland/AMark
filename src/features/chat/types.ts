@@ -37,6 +37,8 @@ export interface ChatItem {
   approvalId?: string;
   /** Approvals: what the card says (rows from before it existed keep these facts inside `input`). */
   card?: CardData;
+  /** Approvals: when a waiting card expires (ms since the epoch). The same words for every agent; the time is the agent's. */
+  expiresAt?: number;
   /** Approvals: the permission the answer recorded. Tools: the earlier permission that let them run. */
   permission?: UsedPermission;
   streaming?: boolean;
@@ -51,8 +53,6 @@ export interface CardData {
   warning?: string;
   /** A command line: what in it stands out as risky, and why AMark asks every time. */
   risks?: string[];
-  /** A command line AMark could show to be read-only. */
-  readOnly?: boolean;
   folder?: string;
   tab?: { id: number; title: string; url: string };
   newTab?: boolean;
@@ -101,8 +101,30 @@ export interface Permission {
   until: "chat" | "turn";
 }
 
+/** Which agent a chat talks to (`src-tauri/src/agent/provider`). */
+export type AgentId = "claude" | "codex" | "gemini";
+
+/** An agent the app can run (`agent_providers`). */
+export interface AgentInfo {
+  id: AgentId;
+  /** The agent: "Claude". */
+  name: string;
+  /** The program the user installs: "Claude Code". */
+  product: string;
+  installUrl: string;
+  /** The command that signs the user in, run in a terminal. */
+  loginCommand: string;
+  /** The model picker; the first is "default". */
+  models: ReadonlyArray<{ id: string; label: string }>;
+}
+
 export interface SessionRow {
   id: string;
+  /** The chat's agent, for good; null: one this version does not know. */
+  provider?: AgentId | null;
+  /** Who asks the user about AMark's tools in this chat. */
+  consentPath?: "permission_hook" | "server_side";
+  /** The id the agent resumes the conversation by (the field kept its first name). */
   claudeSessionId: string | null;
   title: string;
   cwd: string;
@@ -122,6 +144,12 @@ export interface CliStatus {
   loggedIn: boolean;
   email: string | null;
   hint: string | null;
+  /** The version AMark was tested with; absent: AMark does not check this agent's version. */
+  tested?: string | null;
+  /** This version runs but was not tested (it passed AMark's protocol check): the sentence. */
+  note?: string | null;
+  /** This version does not run: the sentence, with what to do. */
+  refused?: string | null;
 }
 
 export interface LastUsage {

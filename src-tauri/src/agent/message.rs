@@ -128,7 +128,8 @@ fn fence_for(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-fn attachment_block(a: &Attachment) -> String {
+/// An attached text as the part of a message that carries it.
+pub fn attachment_block(a: &Attachment) -> String {
     let f = fence_for(&a.text);
     format!("The user attached this text from AMark ({}):\n\n{f}\n{}\n{f}", a.label.replace(['\n', '\r'], " "), a.text)
 }

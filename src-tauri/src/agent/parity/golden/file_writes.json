@@ -1,0 +1,151 @@
+{
+  "title": "Update the files",
+  "resumable": true,
+  "items": [
+    {
+      "text": "Update the files",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "content": "new\n"
+      },
+      "result": "Wrote $WS/notes.md.",
+      "isError": false
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "file": {
+          "path": "$WS/notes.md",
+          "name": "notes.md",
+          "outside": false,
+          "exists": true,
+          "diff": [
+            {
+              "op": "-",
+              "text": "old"
+            },
+            {
+              "op": "+",
+              "text": "new"
+            }
+          ],
+          "more": 0
+        },
+        "turnScope": "changes to files in workspace"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-1",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "content": "new\n"
+      },
+      "status": "allowed",
+      "permission": {
+        "withdrawn": false,
+        "label": "change files in workspace"
+      }
+    },
+    {
+      "permission": {
+        "withdrawn": false,
+        "label": "change files in workspace"
+      },
+      "kind": "tool",
+      "toolUseId": "tool-2",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "content": "newer\n"
+      },
+      "result": "Wrote $WS/notes.md.",
+      "isError": false,
+      "status": "done"
+    },
+    {
+      "status": "error",
+      "kind": "tool",
+      "toolUseId": "tool-3",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/plan.md",
+        "content": "changed\n"
+      },
+      "result": "plan.md is a protected file (mode: propose in .amark/policy.toml): it must not be changed with the Write tool. Propose the change instead: call the MCP tool propose_edit (path, old_string/new_string or content, and a short reason), or run `amark propose plan.md --reason \"<why>\"` with the new text on stdin or --from <file>. The user approves it in AMark. You do not have to wait: carry on with other work and mention the proposal in your summary.",
+      "isError": true
+    },
+    {
+      "status": "blocked",
+      "kind": "approval",
+      "text": "plan.md is a protected file (mode: propose in .amark/policy.toml): it must not be changed with the Write tool. Propose the change instead: call the MCP tool propose_edit (path, old_string/new_string or content, and a short reason), or run `amark propose plan.md --reason \"<why>\"` with the new text on stdin or --from <file>. The user approves it in AMark. You do not have to wait: carry on with other work and mention the proposal in your summary.",
+      "toolUseId": "tool-3",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/plan.md",
+        "content": "changed\n"
+      }
+    },
+    {
+      "text": "Once more",
+      "kind": "user"
+    },
+    {
+      "status": "error",
+      "kind": "tool",
+      "toolUseId": "tool-4",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "content": "last\n"
+      },
+      "result": "The user denied this action. Do not retry it; explain what you wanted to do or choose another way.",
+      "isError": true
+    },
+    {
+      "card": {
+        "folder": "$WS",
+        "file": {
+          "path": "$WS/notes.md",
+          "name": "notes.md",
+          "outside": false,
+          "exists": true,
+          "diff": [
+            {
+              "op": "-",
+              "text": "newer"
+            },
+            {
+              "op": "+",
+              "text": "last"
+            }
+          ],
+          "more": 0
+        },
+        "turnScope": "changes to files in workspace"
+      },
+      "kind": "approval",
+      "toolUseId": "tool-4",
+      "name": "Write",
+      "input": {
+        "file_path": "$WS/notes.md",
+        "content": "last\n"
+      },
+      "status": "denied"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "newer\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}

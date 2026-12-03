@@ -87,7 +87,7 @@ export async function assertOutsidePrivateData(tool: string, args: Record<string
   const at = paths.findIndex((_, i) => answers[i] !== false);
   if (at < 0) return;
   throw new Error(
-    `${tool} cannot use ${paths[at]}: it is inside AMark's own private data (captured pages, approval store, database, logs, access tokens), which agents never read or write through AMark's tools. ` +
+    `${tool} cannot use ${paths[at]}: it is inside AMark's own private data (captured pages, approval store, database, logs, access tokens) or a folder where Claude Code, Codex or Gemini CLI keeps its sign-in and settings, which agents never read or write through AMark's tools. ` +
       "Nothing was read or changed. Captured pages are read with list_sources and get_source, which ask the user for each site.",
   );
 }
@@ -96,7 +96,7 @@ export async function assertOutsidePrivateData(tool: string, args: Record<string
 export const AGENT_DOC_EXTENSIONS = ["md", "markdown", "mdown", "mkd", "mdx", "txt"] as const;
 
 /** Folders whose files configure tools or agents: a text edit there changes what runs later. */
-export const AGENT_CLOSED_FOLDERS = [".git", ".claude", ".codex", ".cursor", ".amark", ".vscode", ".github", ".ssh"] as const;
+export const AGENT_CLOSED_FOLDERS = [".git", ".claude", ".codex", ".gemini", ".cursor", ".amark", ".vscode", ".github", ".ssh"] as const;
 
 /**
  * A folder name as a disk that ignores letter case and Unicode form compares it: decomposed, case

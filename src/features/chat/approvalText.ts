@@ -5,6 +5,21 @@
 import type { CardData, ChatItem } from "./types";
 
 /** Characters that reorder or hide what stands around them are shown as what they are. */
+/**
+ * When a waiting card ends, as a card says it: "14:32", "tomorrow at 02:15", or a date. The wait is
+ * AMark's, set shorter for an agent that would give up sooner (Gemini), so every card says it.
+ */
+export function expiresWords(at: number, now: number = Date.now()): string {
+  const end = new Date(at);
+  const today = new Date(now);
+  const time = end.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(end) - day(today)) / 86_400_000);
+  if (days <= 0) return time;
+  if (days === 1) return `tomorrow at ${time}`;
+  return `${end.toLocaleDateString([], { day: "numeric", month: "short" })} at ${time}`;
+}
+
 export function visible(s: string): string {
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`);
@@ -118,7 +133,7 @@ export function headline(item: ChatItem): Part[] {
     if (!card.tab.url || card.tab.url === "about:blank") return [...to, " in ", { tab: card.tab.id }, " (empty)"];
     return [...to, " in ", { tab: card.tab.id }, ", replacing ", { strong: visible(card.tab.title.trim() || hostOf(card.tab.url)), title: card.tab.url }];
   }
-  if (typeof input.command === "string") return [card.readOnly ? "Run a read-only command" : "Run a command", ...(card.folder ? [" in ", { strong: visible(fileName(card.folder)), title: card.folder } as Part] : [])];
+  if (typeof input.command === "string") return ["Run a command", ...(card.folder ? [" in ", { strong: visible(fileName(card.folder)), title: card.folder } as Part] : [])];
   const file: Part | null = card.file ? { strong: visible(card.file.name), title: card.file.path } : null;
   switch (tool) {
     case "browser_click":

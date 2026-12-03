@@ -1,0 +1,33 @@
+{
+  "title": "What is in my notes?",
+  "resumable": true,
+  "items": [
+    {
+      "text": "What is in my notes?",
+      "kind": "user"
+    },
+    {
+      "status": "done",
+      "kind": "tool",
+      "toolUseId": "tool-1",
+      "name": "Read",
+      "input": {
+        "file_path": "$WS/notes.md"
+      },
+      "result": "Read $WS/notes.md.",
+      "isError": false
+    },
+    {
+      "text": "It says old.",
+      "kind": "text"
+    }
+  ],
+  "refusedWhileWorking": [],
+  "permissions": [],
+  "files": {
+    "notes.md": "old\n",
+    "plan.md": "the plan\n"
+  },
+  "browser": [],
+  "bridge": []
+}
