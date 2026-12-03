@@ -13,12 +13,7 @@ run. A person needs to see what changed and by whom, and to have the last word. 
 around that: the files stay plain Markdown, every change is attributed and reviewable, and the files
 that matter most can only be changed with your approval.
 
-<!--
-  Demo recording: to be recorded by the author and saved as docs/media/demo.gif.
-  When the file exists, delete these comment lines and keep the image line below.
-
 ![Demo of AMark](docs/media/demo.gif)
--->
 
 **Review.** Pending changes in three colours: yours, the agent's (with its reason, if it gave one)
 and those made outside AMark.
@@ -39,8 +34,9 @@ captured page.
 
 ![A document with verified citations, the sources list and the captured page](docs/media/sources.png)
 
-The screenshots are of the real app with made-up sample content. In them a scripted stand-in plays
-the agent, so that no model or account was involved.
+The demo and the screenshots are of the real app with made-up sample content. In them a scripted
+stand-in plays the agent, so that no model or account was involved. The demo's captions were added
+after recording.
 
 ## Features
 
@@ -246,7 +242,9 @@ AMark is a working personal project, version 0.1.1. Current state is in
 
 AMark was designed and directed by the author and implemented with Claude Code agents, with separate
 roles for implementation, hardening, review and security. The work was done test-first and reviewed
-before it was merged. Commits carry `Co-Authored-By` trailers.
+before it was merged. The public history is squashed into a few commits at publishing; the
+milestone-by-milestone record of what was built, how it was verified, what independent review found
+and how it was fixed is in [docs/DEVLOG.md](docs/DEVLOG.md). Commits carry `Co-Authored-By` trailers.
 
 ## License
 

@@ -15,7 +15,7 @@ export function readmeForApp(markdown: string): string {
       .replace(/^!\[[^\]\n]*\]\((?!https?:|data:)[^)\n]*\)[ \t]*$/gm, () => {
         if (noted) return "";
         noted = true;
-        return "*The screenshots are in the README on GitHub.*";
+        return "*The demo and screenshots are in the README on GitHub.*";
       })
   );
 }
