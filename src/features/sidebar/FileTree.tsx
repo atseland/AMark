@@ -11,9 +11,10 @@ import { PopupMenu, type PopupItem } from "../../components/PopupMenu";
 import { ipc, type TreeNode } from "../../lib/ipc";
 import { dirname, isInside, isMarkdownPath } from "../../lib/paths";
 import { useDocuments } from "../../stores/documents";
-import { useFolder } from "../../stores/folder";
-import { newCommitsLabel, usePolicy } from "../policy/store";
-import { folderCounts, useProposals } from "../proposals/store";
+import { newCommitsLabel, MODES } from "../policy/store";
+import { useModes } from "../policy/treeModes";
+import { folderOpenCount, openCount, openWords, useKnownPaths, useOpenFiles, type FileOpen } from "./openCounts";
+import type { ModeInfo } from "../policy/ipc";
 import { createNamed, newFile, renameNode, trashNode } from "./fileActions";
 import { treeKey, typeAhead, visibleRows } from "./tree";
 import { useTreeUi } from "./treeStore";
@@ -36,14 +37,11 @@ export function FileTree({ root }: { root: TreeNode }) {
   const list = useRef<HTMLUListElement>(null);
   const activePath = useDocuments((s) => s.docs.find((d) => d.id === s.activeId)?.path);
   const openFile = useDocuments((s) => s.openFile);
-  const auditCounts = usePolicy((s) => s.auditCounts);
-  const openProposals = useProposals((s) => s.open);
-  const unapproved = useProposals((s) => s.unapproved);
-  const statuses = useProposals((s) => s.status);
-  const folder = useFolder((s) => s.folder);
-  const proposalCounts = folderCounts(openProposals, folder);
+  const openIn = useOpenFiles();
+  const known = useKnownPaths();
 
   const rows = visibleRows(root, expanded);
+  const modeOfRow = useModes(rows.filter((r) => !r.node.is_dir).map((r) => r.node.path), root);
   const shown = (path: string | null | undefined) => !!path && rows.some((r) => r.node.path === path);
   // The row Tab lands on: where the keyboard was, else the open document, else the first.
   const stop = shown(current) ? current : shown(activePath) ? activePath : (rows[0]?.node.path ?? null);
@@ -196,9 +194,9 @@ export function FileTree({ root }: { root: TreeNode }) {
                   setCurrent(node.path);
                   setMenu({ node, anchor: e.currentTarget, point: { x: e.clientX, y: e.clientY } });
                 }}
-                style={{ paddingLeft: 8 + depth * 14 }}
-                className={`flex min-h-7 items-center gap-1 rounded pr-8 text-[13px] ${selected ? "bg-selected" : "hover:bg-hover"} ${
-                  !node.is_dir && !isMarkdownPath(node.name) ? "text-faint" : ""
+                style={{ paddingLeft: 6 + depth * 12 }}
+                className={`flex min-h-7 items-center gap-1 rounded pr-1.5 font-mono text-[12px] group-focus-within:pr-8 group-hover:pr-8 ${selected ? "bg-selected font-semibold shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-hover"} ${
+                  !node.is_dir && !isMarkdownPath(node.name) && !node.name.endsWith(".toml") ? "text-faint" : ""
                 }`}
                 title={node.path}
               >
@@ -207,29 +205,13 @@ export function FileTree({ root }: { root: TreeNode }) {
                 ) : (
                   <span className="w-3 shrink-0" />
                 )}
-                <Icon name={node.is_dir ? "folder" : "file"} size={14} className="shrink-0 text-muted" />
                 {editing ? (
                   <NameInput initial={node.name} label={`New name for ${node.name}`} onDone={(v, how) => void finishRename(node, v, how)} />
                 ) : (
-                  <span className="min-w-0 py-[3px]">
-                    <span className="block truncate">{node.name}</span>
-                    {!node.is_dir && (proposalCounts[node.path] ?? 0) > 0 && (
-                      <span className="block truncate text-[11px] leading-tight text-accent" data-testid="proposal-badge" title="Proposals waiting for your decision (Review drawer)">
-                        {proposalCounts[node.path]} proposal{proposalCounts[node.path] === 1 ? "" : "s"} waiting
-                      </span>
-                    )}
-                    {!node.is_dir && (unapproved[node.path] || statuses[node.path]?.state === "unapproved") && (
-                      <span className="block truncate text-[11px] leading-tight text-danger" data-testid="unapproved-badge" title="The file on disk is not the text you approved">
-                        changed outside AMark
-                      </span>
-                    )}
-                    {!node.is_dir && (auditCounts[node.path] ?? 0) > 0 && (
-                      <span className="block truncate text-[11px] leading-tight text-accent" data-testid="audit-badge" title={newCommitsLabel(auditCounts[node.path]!)}>
-                        {newCommitsLabel(auditCounts[node.path]!)}
-                      </span>
-                    )}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate py-[3px]">{node.name}</span>
                 )}
+                {!node.is_dir && !editing && <FileMarks name={node.name} open={openIn(node.path)} info={modeOfRow(node.path)} path={node.path} />}
+                {node.is_dir && !isOpen && !editing && <FolderMarks count={folderOpenCount(node.path, known, openIn)} />}
               </div>
               {!editing && (
                 <IconButton
@@ -253,6 +235,73 @@ export function FileTree({ root }: { root: TreeNode }) {
       {/* Outside the tree, so that the menu's keys are not the tree's. */}
       {menu && <PopupMenu anchor={menu.anchor} point={menu.point} label={`Actions for ${menu.node.name}`} testId="tree-menu" items={items(menu.node)} onClose={() => setMenu(null)} />}
     </>
+  );
+}
+
+/**
+ * Right of a closed folder's name: how many items are open in the files below it. Agent modes are
+ * per file; they show when the folder is opened, and in Files > To review without opening anything.
+ */
+function FolderMarks({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="shrink-0 font-sans text-[12px] font-semibold text-muted tabular-nums" data-testid="folder-count" title={`${count} open item${count === 1 ? "" : "s"} in this folder`}>
+      <span aria-hidden>{count}</span>
+      <span className="sr-only">
+        , {count} open item{count === 1 ? "" : "s"} inside
+      </span>
+    </span>
+  );
+}
+
+/** Right of a file's name: how many items are open in it, and the agent mode that applies. */
+function FileMarks({ name, path, open, info }: { name: string; path: string; open: FileOpen; info: ModeInfo | undefined }) {
+  const count = openCount(open);
+  const words = openWords(open);
+  const mode = info?.mode;
+  // Text documents always say their mode; other files only when a rule holds them to one.
+  const tagged = mode && (isMarkdownPath(name) || mode !== "direct");
+  const broken = info?.policy_error && info.policy_file === path;
+  const label = mode ? (MODES.find((m) => m.id === mode)?.label ?? mode) : "";
+  return (
+    <span className="flex shrink-0 items-center gap-1 font-sans">
+      {open.unapproved && (
+        <span className="am-tag !text-danger" data-testid="unapproved-badge" title="Changed outside AMark: the file on disk is not the text you approved">
+          <span aria-hidden>!</span>
+          <span className="sr-only">changed outside AMark</span>
+        </span>
+      )}
+      {count > 0 && (
+        <span className="text-[12px] font-semibold tabular-nums" data-testid="open-count" title={words}>
+          <span aria-hidden>{count}</span>
+          <span className="sr-only">
+            , {count} open: {words}
+          </span>
+        </span>
+      )}
+      {open.proposals > 0 && (
+        <span className="sr-only" data-testid="proposal-badge">
+          {open.proposals} proposal{open.proposals === 1 ? "" : "s"} waiting
+        </span>
+      )}
+      {open.commits > 0 && (
+        <span className="sr-only" data-testid="audit-badge">
+          {newCommitsLabel(open.commits)}
+        </span>
+      )}
+      {broken ? (
+        <span className="am-tag !text-danger" data-testid="broken-tag" title={info!.policy_error!}>
+          broken
+        </span>
+      ) : (
+        tagged && (
+          <span className="am-tag" data-testid="mode-tag" data-mode={mode} title={`Agent mode: ${label}`}>
+            <span aria-hidden>{label.charAt(0)}</span>
+            <span className="sr-only">, agent mode {label}</span>
+          </span>
+        )
+      )}
+    </span>
   );
 }
 

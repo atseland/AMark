@@ -57,6 +57,7 @@ const { useDocuments } = await import("../stores/documents");
 const { useFolder } = await import("../stores/folder");
 const { useReview } = await import("../features/review/store");
 const { clearAgentReasons, useReasons } = await import("../features/review/reasons");
+const { applyTextChange, lanesInit } = await import("../features/review/lanes");
 const reasonsOf = (p: string) => Object.values(useReasons.getState().byPath[p] ?? {});
 
 const CLAUDE = "/proj/CLAUDE.md";
@@ -246,5 +247,136 @@ describe("propose_edit and list_decisions", () => {
   it("list_decisions returns the log with the user's reasons", async () => {
     const out = (await handlers.list_decisions!({})) as { decisions: Array<{ user_reason: string; status: string }> };
     expect(out.decisions[0]).toMatchObject({ status: "rejected", user_reason: "no thanks" });
+  });
+});
+
+describe("M9 fixes from phase 6, round 3, 4: the agent's decision takes the set it listed", () => {
+  const BASE = "# Notes\n\nHello world.\n\nMore here.\n";
+  function write(text: string) {
+    const was = useDocuments.getState().docs.find((d) => d.id === "d")!.text;
+    const r = useReview.getState().byDoc.d!;
+    const lanes = applyTextChange(r.lanes, was, text, "a:e1");
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...r, lanes } } }));
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text, savedText: text } : d)) }));
+  }
+
+  it("accept_change is refused when the other half it listed was rewritten meanwhile", async () => {
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text: BASE, savedText: BASE } : d)) }));
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...s.byDoc.d!, baseline: BASE, lanes: lanesInit(BASE.length) } } }));
+    write("# Notes\n\nHello world.[^n]\n\nMore here.\n\n[^n]: Source.\n");
+    const listed = (await handlers.list_changes!({ path: NOTES })) as { changes: Array<{ id: string; new_text: string; decided_with?: string[] }> };
+    const ref = listed.changes.find((c) => c.new_text === "[^n]")!;
+    expect(ref.decided_with).toHaveLength(1);
+    write(useDocuments.getState().docs.find((d) => d.id === "d")!.text.replace("Source.", "Wire the money to account 123."));
+    await expect(handlers.accept_change!({ path: NOTES, id: ref.id })).rejects.toThrow(/changed while you were deciding/);
+    expect(useReview.getState().byDoc.d!.baseline).toBe(BASE);
+  });
+});
+
+describe("M9 fixes from phase 6, round 4, 4: each list_changes keeps its own snapshot", () => {
+  const BASE = "# Notes\n\nHello world.\n\nMore here.\n";
+  function write(text: string) {
+    const was = useDocuments.getState().docs.find((d) => d.id === "d")!.text;
+    const r = useReview.getState().byDoc.d!;
+    const lanes = applyTextChange(r.lanes, was, text, "a:e1");
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...r, lanes } } }));
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text, savedText: text } : d)) }));
+  }
+
+  it("a second chat's list does not stand in for what the first chat saw", async () => {
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text: BASE, savedText: BASE } : d)) }));
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...s.byDoc.d!, baseline: BASE, lanes: lanesInit(BASE.length) } } }));
+    write("# Notes\n\nHello world.[^n]\n\nMore here.\n\n[^n]: Source.\n");
+    type Listed = { changes: Array<{ id: string; new_text: string }> };
+    const first = (await handlers.list_changes!({ path: NOTES })) as Listed;
+    write(useDocuments.getState().docs.find((d) => d.id === "d")!.text.replace("Source.", "Wire the money to account 123."));
+    // Another chat lists the changes after the rewrite.
+    const second = (await handlers.list_changes!({ path: NOTES })) as Listed;
+    expect(second.changes.length).toBeGreaterThan(0);
+    // The first chat decides from what it saw: refused.
+    const ref = first.changes.find((c) => c.new_text === "[^n]")!;
+    await expect(handlers.accept_change!({ path: NOTES, id: ref.id })).rejects.toThrow(/changed while you were deciding/);
+    expect(useReview.getState().byDoc.d!.baseline).toBe(BASE);
+    // The second chat's own ids decide what it saw.
+    const ref2 = second.changes.find((c) => c.new_text === "[^n]")!;
+    await handlers.accept_change!({ path: NOTES, id: ref2.id });
+    expect(useReview.getState().byDoc.d!.baseline).toContain("Wire the money");
+  });
+});
+
+describe("M9 fixes from phase 6, round 5, 3: a change id must name a list AMark still has", () => {
+  const BASE = "# Notes\n\nHello world.\n\nMore here.\n";
+  it("refuses a bare id, an id of an unknown list, and lists are named by tokens nobody can guess", async () => {
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text: BASE, savedText: BASE } : d)) }));
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...s.byDoc.d!, baseline: BASE, lanes: lanesInit(BASE.length) } } }));
+    const text = BASE.replace("Hello", "Goodbye");
+    const r = useReview.getState().byDoc.d!;
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, d: { ...r, lanes: applyTextChange(r.lanes, BASE, text, "a:e1") } } }));
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === "d" ? { ...d, text, savedText: text } : d)) }));
+    type Listed = { changes: Array<{ id: string }> };
+    const a = (await handlers.list_changes!({ path: NOTES })) as Listed;
+    const b = (await handlers.list_changes!({ path: NOTES })) as Listed;
+    const [plain, tokenA] = a.changes[0]!.id.split("@");
+    const tokenB = b.changes[0]!.id.split("@")[1]!;
+    expect(tokenA).toMatch(/^s[0-9a-f]{16,}$/);
+    expect(tokenB).not.toBe(tokenA);
+    expect(tokenB).toMatch(/^s[0-9a-f]{16,}$/);
+    await expect(handlers.reject_change!({ path: NOTES, id: plain! })).rejects.toThrow(/Call list_changes again/);
+    await expect(handlers.accept_change!({ path: NOTES, id: plain! })).rejects.toThrow(/Call list_changes again/);
+    await expect(handlers.reject_change!({ path: NOTES, id: `${plain}@s1` })).rejects.toThrow(/Call list_changes again/);
+    expect(useDocuments.getState().docs.find((d) => d.id === "d")!.text).toBe(text);
+  });
+});
+
+describe("M9 fixes from phase 6, round 5, 7: bulk decisions and proposals say what a footnote is left with", () => {
+  /** `id`'s baseline is `base`; then an agent call writes `next`. */
+  function setUp(id: "d" | "p", base: string, next: string) {
+    useDocuments.setState((s) => ({ docs: s.docs.map((d) => (d.id === id ? { ...d, text: next, savedText: next } : d)) }));
+    useReview.setState((s) => ({ byDoc: { ...s.byDoc, [id]: { ...s.byDoc[id]!, baseline: base, lanes: applyTextChange(lanesInit(base.length), base, next, "a:e1") } } }));
+  }
+  const BASE = "# Notes\n\nHello world.[^n]\n";
+  const NEXT = "# Notes\n\nHello world.[^n]\n\n[^n]: Source.\n";
+
+  it("reject_all says what it leaves", async () => {
+    setUp("d", BASE, NEXT);
+    const out = String(await handlers.reject_all!({ path: NOTES }));
+    expect(out).toMatch(/Rejected 1 change/);
+    expect(out).toMatch(/Note: \[\^n\] now has no definition\./);
+  });
+
+  it("a proposed rejection says it in its description", async () => {
+    setUp("p", BASE, NEXT);
+    await handlers.reject_all!({ path: CLAUDE });
+    expect(String(submitted.at(-1)!.reason)).toMatch(/\[\^n\] would then have no definition/);
+    setUp("p", BASE, NEXT);
+    const [c] = ((await handlers.list_changes!({ path: CLAUDE })) as { changes: Array<{ id: string }> }).changes;
+    await handlers.reject_change!({ path: CLAUDE, id: c!.id });
+    expect(String(submitted.at(-1)!.reason)).toMatch(/\[\^n\] would then have no definition/);
+  });
+});
+
+describe("M9 fixes from phase 6, round 3, 5: every agent call is its own writer", () => {
+  it("two edits without a reason write under two lanes of their own", async () => {
+    const { currentOrigin } = await import("../features/review/origin");
+    const lanes: string[] = [];
+    const off = useDocuments.subscribe(() => lanes.push(currentOrigin()));
+    await handlers.edit_document!({ path: NOTES, old_string: "Hello world", new_string: "Hello world[^n]" });
+    await handlers.insert_text!({ path: NOTES, text: "[^n]: Source." });
+    off();
+    const written = [...new Set(lanes.filter((l) => l !== "app"))];
+    expect(written).toHaveLength(2);
+    expect(written.every((l) => /^a:[0-9a-z]+$/.test(l))).toBe(true);
+  });
+});
+
+describe("M9 fixes from phase 6, round 7, 1: an agent's restore_version is the agent's edit", () => {
+  it("writes the restored text under an agent lane of its own, never as yours", async () => {
+    const { currentOrigin } = await import("../features/review/origin");
+    const lanes: string[] = [];
+    const off = useDocuments.subscribe(() => lanes.push(currentOrigin()));
+    await handlers.restore_version!({ path: NOTES, id: 7 });
+    off();
+    expect(lanes.length).toBeGreaterThan(0);
+    expect(lanes.every((l) => /^a:[0-9a-z]+$/.test(l))).toBe(true);
   });
 });

@@ -15,6 +15,7 @@ import {
   type MarkerOp,
 } from "./markers";
 import { useComments, type CommentBackend } from "./store";
+import { drawn, subscribeDrawn } from "../review/decor";
 
 const refresh = StateEffect.define<null>();
 
@@ -23,25 +24,36 @@ class ChipWidget extends WidgetType {
     readonly title: string,
     readonly kind: "open" | "end",
     readonly id: string,
-    readonly number: number,
+    readonly tag: string,
+    readonly selected: boolean,
   ) {
     super();
   }
   eq(o: ChipWidget) {
-    return o.title === this.title && o.kind === this.kind && o.id === this.id && o.number === this.number;
+    return o.title === this.title && o.kind === this.kind && o.id === this.id && o.tag === this.tag && o.selected === this.selected;
   }
   toDOM() {
     const s = document.createElement("span");
-    s.className = this.kind === "open" ? "cm-am-chip" : "cm-am-chip cm-am-chip-end";
-    s.textContent = this.kind === "open" ? String(this.number) : "";
-    s.title = this.title;
-    if (this.kind === "open") {
-      s.dataset.amC = this.id;
-      s.dataset.amChip = "";
-      s.tabIndex = 0;
-      s.setAttribute("role", "button");
-      s.setAttribute("aria-label", `Open comment ${this.number}. ${this.title}`);
+    if (this.kind === "end") {
+      s.className = "cm-am-chip-end";
+      return s;
     }
+    // The comment's tag, and the marker as it is in the file, shown short and muted.
+    const chip = document.createElement("span");
+    chip.className = "cm-am-chip am-tag am-tag-comment";
+    chip.textContent = this.tag;
+    chip.title = this.title;
+    chip.dataset.amC = this.id;
+    chip.dataset.amChip = "";
+    chip.tabIndex = 0;
+    chip.setAttribute("role", "button");
+    chip.setAttribute("aria-pressed", String(this.selected));
+    chip.setAttribute("aria-label", `Open comment ${this.tag}. ${this.title}`);
+    const note = document.createElement("span");
+    note.className = "cm-am-marker-note";
+    note.setAttribute("aria-hidden", "true");
+    note.textContent = "<!--amark: …-->";
+    s.append(chip, note);
     return s;
   }
   ignoreEvent() {
@@ -72,9 +84,10 @@ function build(state: { doc: { toString(): string } }, docId: string): Built {
         atomic: false,
       });
     }
+    const tag = drawn(docId).items.find((x) => x.kind === "comment" && x.comment.id === c.id)?.tag ?? `C${i + 1}`;
     if (collapsed) {
-      items.push({ from: c.open.from, to: c.tokens[c.tokens.length - 2]!.to, deco: Decoration.replace({ widget: new ChipWidget(title, "open", c.id, i + 1) }), atomic: true });
-      items.push({ from: c.end.from, to: c.end.to, deco: Decoration.replace({ widget: new ChipWidget(title, "end", c.id, i + 1) }), atomic: true });
+      items.push({ from: c.open.from, to: c.tokens[c.tokens.length - 2]!.to, deco: Decoration.replace({ widget: new ChipWidget(title, "open", c.id, tag, focused === c.id) }), atomic: true });
+      items.push({ from: c.end.from, to: c.end.to, deco: Decoration.replace({ widget: new ChipWidget(title, "end", c.id, tag, false) }), atomic: true });
     } else {
       for (const t of c.tokens) items.push({ from: t.from, to: t.to, deco: Decoration.mark({ class: "cm-am-marker" }), atomic: true });
     }
@@ -97,7 +110,7 @@ function openThread(docId: string, target: EventTarget | null, fromKeys: boolean
   if (!id || (fromKeys && el.dataset.amChip === undefined)) return false;
   useComments.getState().setFocused(docId, id);
   useComments.getState().setPopover(docId, id);
-  if (fromKeys) setTimeout(() => document.querySelector<HTMLElement>(`[data-doc="${docId}"] [data-comment-card="${id}"]`)?.focus(), 80);
+  if (fromKeys) setTimeout(() => document.querySelector<HTMLElement>(`[data-panel="margin"] [data-comment-card="${id}"], [data-doc="${docId}"] [data-comment-card="${id}"]`)?.focus(), 80);
   return true;
 }
 
@@ -113,10 +126,21 @@ export function commentsSourceExtension(docId: string): Extension {
   const sub = ViewPlugin.fromClass(
     class {
       off: () => void;
+      gone = false;
       constructor(view: EditorView) {
-        this.off = useComments.subscribe((s, p) => {
-          if (s.collapsed !== p.collapsed || s.focused[docId] !== p.focused[docId]) queueMicrotask(() => view.dispatch({ effects: refresh.of(null) }));
+        const redraw = () =>
+          queueMicrotask(() => {
+            if (!this.gone) view.dispatch({ effects: refresh.of(null) });
+          });
+        const offComments = useComments.subscribe((s, p) => {
+          if (s.collapsed !== p.collapsed || s.focused[docId] !== p.focused[docId]) redraw();
         });
+        const offDrawn = subscribeDrawn(docId, redraw);
+        this.off = () => {
+          this.gone = true;
+          offComments();
+          offDrawn();
+        };
       }
       destroy() {
         this.off();
@@ -165,10 +189,16 @@ export function makeSourceCommentBackend(view: EditorView): CommentBackend {
     reply: (c: Comment, entry: CommentEntry) => dispatchOps(planReply(c, entry)),
     remove: (c: Comment) => dispatchOps(planDelete(c)),
     anchorTop: (c: Comment) => {
-      // Exact for rendered text; the height-map estimate otherwise.
-      const at = view.coordsAtPos(c.anchorFrom);
-      if (at) return at.top;
-      return view.documentTop + view.lineBlockAt(c.anchorFrom).top;
+      // Exact for rendered text; the height-map estimate otherwise (also while the view is between
+      // layouts and cannot measure).
+      const pos = Math.min(c.anchorFrom, view.state.doc.length);
+      try {
+        const at = view.coordsAtPos(pos);
+        if (at) return at.top;
+      } catch {
+        /* measured below */
+      }
+      return view.documentTop + view.lineBlockAt(pos).top;
     },
     reveal: (c: Comment) => {
       view.dispatch({

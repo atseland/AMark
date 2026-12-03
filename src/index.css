@@ -5,37 +5,28 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * Design tokens: "Soft Neutral" (docs/PLAN.md, M7). Everything visual below, and the Tailwind
- * utilities in the components, reads these; components never use raw palette classes or hex colours
- * (src/colorTokens.test.ts enforces it).
+ * Design tokens: the palette of the M9 boards (docs/design/m9/boards/amark.css), under the app's
+ * token names. Everything visual below, and the Tailwind utilities in the components, reads these;
+ * components never use raw palette classes or hex colours, and every pair is measured
+ * (src/colorTokens.test.ts).
  *
- * Surfaces, from back to front: `app` (the window: title bar rows, sidebar, drawer, browser and chat
- * panels), `bg` (the document page, inputs and dialogs), `card` (raised: comment and proposal cards)
- * and `surface` (secondary: title bar, segmented tracks). Document and app differ by only about
- * 1.1:1, so the page is set off by `doc-edge`.
+ * Surfaces: `bg` is the page (the document, inputs, buttons, cards, dialogs); `app`, `panel` and
+ * `sidebar` are what stands around it (side panel, margin, pane heads, bars, the agent line);
+ * `titlebar` and `surface` are the chrome one step further out (title bar, rail, status bar, the
+ * margin's strip, segmented tracks).
  *
- * Lines: `line` divides content; `control` is the boundary of inputs, outline buttons, switches and
- * the search field and keeps about 3:1 against what is behind it (WCAG 1.4.11).
+ * Lines: `line` divides content; `control` is the boundary of inputs, buttons, switches and the
+ * search field and keeps 3:1 against what is behind it (WCAG 1.4.11). The boards draw buttons with
+ * `line`; the controls here are darker than that on purpose.
  *
- * Text: `fg` body, `heading`, `muted` secondary, `faint` hints. `faint` is as quiet as 4.5:1 on every
- * surface it sits on (hover and selection washes included) allows; `muted` stands clearly between it
- * and `fg` (about 8-11 L* either way), so the three tiers can be told apart. `disabled` is for icons
- * that cannot be used (about 3:1).
+ * Text: `fg` body, `heading`, `muted` secondary, `faint` hints, all at least 4.5:1 on every surface
+ * they sit on. `disabled` is for icons that cannot be used (about 3:1).
  *
- * State: `hover`, `selected` and `focus` derive from the accent. A primary button is `primary` with
- * `primary-fg` (dark theme: dark text on the light accent). `selection` is the text selection, and
- * `find` / `find-current` are distinct from it and from every review colour.
+ * `wait-*` marks what waits for the user (the title bar's chip, request cards).
  *
- * Review origins: You (teal blue), Agent (violet), Outside AMark (sage), You + agent (plum),
- * deletion (terracotta). Never colour alone: the words are shown wherever a badge is, and in the text
- * each origin has its own underline (solid, dashed, dotted, double) and deletions are struck. The
- * marks differ by hue and lightness, so they stay apart with protanopia and deuteranopia. The washes of
- * a deletion (a light apricot) and of You + agent (a deeper plum) often sit side by side, so they are
- * kept well apart too.
- *
- * Comments are amber in both themes, away from the accent and the agent violet. Citation status
- * colours reinforce a glyph per status (features/sources/citations.css). Contrast of every pair is
- * recorded in docs/DEVLOG.md (M7 U1).
+ * Review origins, never by colour alone: You (blue, solid underline), Agent (violet, dotted),
+ * Outside AMark (brown, dashed), You + agent (plum, double); deletions are struck. Insertions share
+ * one green wash (`ins-bg`); the line and the colour of the line say whose they are.
  */
 @theme inline {
   --color-app: var(--app);
@@ -64,6 +55,9 @@
   --color-danger-fg: var(--danger-fg);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-wait: var(--wait-bg);
+  --color-wait-fg: var(--wait-fg);
+  --color-wait-line: var(--wait-line);
   --color-overlay: var(--overlay);
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
@@ -75,19 +69,21 @@
 [data-theme="light"] {
   color-scheme: light;
   /* geometry */
-  --bar-h: 36px; /* title bar / panel header rows */
-  --toolbar-h: 40px;
+  --titlebar-h: 44px;
+  --status-h: 26px;
+  --bar-h: 36px; /* panel header rows */
+  --toolbar-h: 40px; /* the bars above the document */
   --control: 28px; /* icon buttons */
   --row: 28px; /* tree / list rows (30px pitch with the 2px gap) */
-  --radius-sm: 4px; /* buttons, inputs, chips */
-  --radius-md: 6px; /* cards */
-  --radius-lg: 8px; /* panels, dialogs */
+  --radius-sm: 4px; /* chips, tags */
+  --radius-md: 6px; /* buttons, inputs */
+  --radius-lg: 8px; /* cards, dialogs */
   --gutter-x: 32px;
   --text-ui: 13px;
   --text-small: 12px;
-  --text-tiny: 11px;
+  --text-tiny: 12px;
   /* reading: defaults here, the user's values are set on :root by src/app/reading.ts */
-  --measure: 70ch; /* text column of the Formatted view, in ch of the body size */
+  --measure: 640px; /* text column of the Formatted view */
   --text-body: 17px;
   --lh-body: 27px;
   --text-source: 14px;
@@ -95,148 +91,159 @@
   --text-code: 14px;
   --lh-code: 21px;
   /* surfaces */
-  --app: #ececea;
-  --bg: #f7f7f5;
-  --surface: #e5e5e2;
-  --titlebar: #e5e5e2;
-  --sidebar: #ececea;
-  --panel: #ececea;
-  --card: #fcfcfb;
-  --overlay: rgba(28, 28, 26, 0.36);
+  --app: #f3f3f1;
+  --bg: #ffffff;
+  --surface: #e9e9e6;
+  --titlebar: #e9e9e6;
+  --sidebar: #f3f3f1;
+  --panel: #f3f3f1;
+  --card: #ffffff;
+  --overlay: rgba(27, 27, 31, 0.36);
   /* lines */
-  --line: #d5d5d0;
-  --line-strong: #bcbcb6;
-  --control-border: #80807a;
-  --doc-edge: #c4c4be;
-  --shadow-doc: rgba(28, 28, 26, 0.07);
-  --shadow-card: 0 1px 3px rgba(28, 28, 26, 0.14);
+  --line: #c9c9c4;
+  --line-strong: #a9a9a3;
+  --control-border: #767672;
+  --doc-edge: #c9c9c4;
+  --shadow-card: 0 1px 3px rgba(27, 27, 31, 0.12);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.3);
   /* text */
-  --fg: #292929;
-  --heading: #1c1c1c;
-  --muted: #474743;
-  --faint: #60605c;
-  --disabled: #83837e;
+  --fg: #1b1b1f;
+  --heading: #1b1b1f;
+  --muted: #3f3f45;
+  --faint: #55555b;
+  --disabled: #838388;
   /* accent and state */
-  --accent: #315f8c;
-  --accent-solid: #315f8c;
+  --accent: #1f2a5c;
+  --accent-solid: #1f2a5c;
   --accent-fg: #ffffff;
-  --hover: rgba(49, 95, 140, 0.07);
-  --selected: rgba(49, 95, 140, 0.12);
-  --focus: #315f8c;
-  --selection: #e5ddb6;
+  --hover: rgba(31, 42, 92, 0.07);
+  --selected: #dce3f7;
+  --focus: #1f2a5c;
+  --selection: #e9e0b4;
   /* status */
-  --success: #39634a;
-  --warning: #765416;
-  --danger: #983b3b;
-  --danger-solid: #a34444;
+  --success: #2f6440;
+  --warning: #805300;
+  --danger: #a3212e;
+  --danger-solid: #a3212e;
   --danger-fg: #ffffff;
+  /* waiting for the user */
+  --wait-bg: #ffe9b8;
+  --wait-fg: #402a00;
+  --wait-line: #8a5a00;
   /* code */
-  --code-bg: rgba(40, 40, 36, 0.07);
-  --code-block-bg: #ededea;
-  /* comments */
-  --comment: #98691a;
-  --comment-wash: rgba(204, 146, 42, 0.22);
-  --comment-wash-focus: rgba(204, 146, 42, 0.42);
-  --comment-chip: rgba(204, 146, 42, 0.36);
+  --code-bg: rgba(27, 27, 31, 0.07);
+  --code-block-bg: #f3f3f1;
+  /* comments: a wavy line in the text colour */
+  --comment: #1b1b1f;
+  --comment-wash: rgba(31, 42, 92, 0.05);
+  --comment-wash-focus: rgba(31, 42, 92, 0.15);
+  --comment-chip: rgba(31, 42, 92, 0.15);
   /* review: mark (underline / strip), wash, text on the wash */
-  --rv-incoming: #5b8b5e;
-  --rv-incoming-bg: rgba(91, 139, 94, 0.17);
-  --rv-incoming-fg: #315536;
-  --rv-app: #2b6d80;
-  --rv-app-bg: rgba(43, 109, 128, 0.13);
-  --rv-app-fg: #1c5262;
-  --rv-agent: #856dbc;
-  --rv-agent-bg: rgba(133, 109, 188, 0.15);
-  --rv-agent-fg: #51408a;
-  --rv-mixed: #7f2f58;
-  --rv-mixed-bg: rgba(103, 40, 89, 0.19);
+  --ins-bg: #e6f0e6;
+  --rv-incoming: #8a4700;
+  --rv-incoming-bg: #e6f0e6;
+  --rv-incoming-fg: #8a4700;
+  --rv-app: #1a5a9e;
+  --rv-app-bg: #e6f0e6;
+  --rv-app-fg: #1a5a9e;
+  --rv-agent: #5a3ba6;
+  --rv-agent-bg: #e6f0e6;
+  --rv-agent-fg: #5a3ba6;
+  --rv-mixed: #7a2c54;
+  --rv-mixed-bg: #e6f0e6;
   --rv-mixed-fg: #7a2c54;
-  --rv-del: #a64727;
-  --rv-del-bg: rgba(199, 140, 88, 0.11);
-  --rv-del-fg: #86351f;
+  --rv-del: #8e2430;
+  --rv-del-bg: rgba(142, 36, 48, 0.06);
+  --rv-del-fg: #8e2430;
   /* find */
   --find: rgba(250, 214, 40, 0.5);
   --find-current: #f2a74b;
   --find-edge: #8a4f0c;
   /* source / code syntax */
-  --syn-mark: #5e5e59;
-  --syn-heading: #24496e;
-  --syn-link: #315f8c;
+  --syn-mark: #55555b;
+  --syn-heading: #1f2a5c;
+  --syn-link: #1a5a9e;
   --syn-code: #6a4b7c;
-  --syn-quote-text: #575753;
+  --syn-quote-text: #55555b;
   --syn-keyword: #7a4172;
-  --syn-string: #416138;
+  --syn-string: #35592d;
   --syn-number: #84462a;
-  --syn-name: #2b5c85;
+  --syn-name: #1a5a9e;
   --syn-type: #1f5c5c;
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --app: #181818;
-  --bg: #202020;
-  --surface: #303030;
-  --titlebar: #181818;
-  --sidebar: #181818;
-  --panel: #1b1b1b;
-  --card: #292929;
+  --app: #1d1d20;
+  --bg: #26262a;
+  --surface: #2f2f34;
+  --titlebar: #2f2f34;
+  --sidebar: #1d1d20;
+  --panel: #1d1d20;
+  --card: #26262a;
   --overlay: rgba(0, 0, 0, 0.55);
-  --line: #383838;
-  --line-strong: #4d4d4d;
-  --control-border: #7a7a7a;
-  --doc-edge: #404040;
-  --shadow-doc: rgba(0, 0, 0, 0.35);
+  --line: #55555d;
+  --line-strong: #6e6e78;
+  --control-border: #92929c;
+  --doc-edge: #55555d;
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.45);
-  --fg: #d4d4d4;
-  --heading: #e5e5e5;
-  --muted: #bebebe;
-  --faint: #a6a6a6;
-  --disabled: #747474;
-  --accent: #8cb4d8;
-  --accent-solid: #8cb4d8;
-  --accent-fg: #121a22;
-  --hover: rgba(140, 180, 216, 0.09);
-  --selected: rgba(140, 180, 216, 0.14);
-  --focus: #8cb4d8;
-  --selection: #504629;
-  --success: #90b49b;
-  --warning: #d6b478;
-  --danger: #dd9494;
-  --danger-solid: #d88c8c;
-  --danger-fg: #1f0f0f;
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --fg: #f1f1f3;
+  --heading: #f1f1f3;
+  --muted: #d2d2d9;
+  --faint: #b8b8c0;
+  --disabled: #85858f;
+  --accent: #b4c3ff;
+  --accent-solid: #b4c3ff;
+  --accent-fg: #10162e;
+  --hover: rgba(180, 195, 255, 0.1);
+  --selected: #33406e;
+  --focus: #b4c3ff;
+  --selection: #574b26;
+  --success: #a3d4ac;
+  --warning: #e3b341;
+  --danger: #ffa0aa;
+  --danger-solid: #ffa0aa;
+  --danger-fg: #33080d;
+  --wait-bg: #553e00;
+  --wait-fg: #ffedc2;
+  --wait-line: #e3b341;
   --code-bg: rgba(255, 255, 255, 0.08);
-  --code-block-bg: #181818;
-  --comment: #cf9f58;
-  --comment-wash: rgba(207, 159, 88, 0.24);
-  --comment-wash-focus: rgba(207, 159, 88, 0.38);
-  --comment-chip: rgba(207, 159, 88, 0.4);
-  --rv-incoming: #b2dbab;
-  --rv-incoming-bg: rgba(178, 219, 171, 0.16);
-  --rv-incoming-fg: #bfe0b5;
-  --rv-app: #82bccb;
-  --rv-app-bg: rgba(130, 188, 203, 0.18);
-  --rv-app-fg: #a2d7e6;
-  --rv-agent: #9f8dde;
-  --rv-agent-bg: rgba(159, 141, 222, 0.2);
-  --rv-agent-fg: #c8bdef;
-  --rv-mixed: #c6769d;
-  --rv-mixed-bg: rgba(189, 64, 148, 0.14);
-  --rv-mixed-fg: #ecb4cf;
-  --rv-del: #da8e6e;
-  --rv-del-bg: rgba(219, 102, 44, 0.15);
-  --rv-del-fg: #f0b69f;
+  --code-block-bg: #1d1d20;
+  --comment: #f1f1f3;
+  --comment-wash: rgba(180, 195, 255, 0.07);
+  --comment-wash-focus: rgba(180, 195, 255, 0.2);
+  --comment-chip: rgba(180, 195, 255, 0.2);
+  --ins-bg: #25402c;
+  --rv-incoming: #f2b872;
+  --rv-incoming-bg: #25402c;
+  --rv-incoming-fg: #f2b872;
+  --rv-app: #9ccbff;
+  --rv-app-bg: #25402c;
+  --rv-app-fg: #9ccbff;
+  --rv-agent: #c7b3ff;
+  --rv-agent-bg: #25402c;
+  --rv-agent-fg: #c7b3ff;
+  --rv-mixed: #f0b0d0;
+  --rv-mixed-bg: #25402c;
+  --rv-mixed-fg: #f0b0d0;
+  --rv-del: #ffa0aa;
+  --rv-del-bg: rgba(255, 160, 170, 0.1);
+  --rv-del-fg: #ffa0aa;
   --find: rgba(176, 160, 0, 0.42);
   --find-current: #744800;
   --find-edge: #f2c878;
-  --syn-mark: #b8b8b1;
-  --syn-heading: #a9cbea;
-  --syn-link: #a2c6e6;
-  --syn-code: #c3b0dc;
-  --syn-quote-text: #bcbcb6;
-  --syn-keyword: #d3a9cc;
-  --syn-string: #a6c79c;
-  --syn-number: #dcae8f;
-  --syn-name: #9cc3e6;
-  --syn-type: #93cbc7;
+  --syn-mark: #b8b8c0;
+  --syn-heading: #b4c3ff;
+  --syn-link: #9ccbff;
+  --syn-code: #d2bdea;
+  --syn-quote-text: #c4c4cc;
+  --syn-keyword: #e2b6d8;
+  --syn-string: #b4d8a8;
+  --syn-number: #eec0a0;
+  --syn-name: #9ccbff;
+  --syn-type: #a0dbd7;
 }
 
 html,
@@ -313,13 +320,14 @@ select:focus-visible {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* Header rows (tab strip, sidebar head, panel heads) share one height and one bottom edge. */
+/* Header rows of what stands beside the document (browser tabs, chat head) share one height and one
+   bottom edge. */
 .bar {
   display: flex;
   height: var(--bar-h);
   flex: none;
   align-items: center;
-  background: var(--titlebar);
+  background: var(--app);
   border-bottom: 1px solid var(--line);
 }
 /* The active document / browser tab: the page colour, a ring and an accent top edge (the title bar is
@@ -339,19 +347,233 @@ select:focus-visible {
     inset 0 2px 0 var(--accent),
     0 0 0 1px var(--line-strong);
 }
-/* The document page stands a step in front of the panels around it: a soft shade along its edges (the
-   dividers beside it are `doc-edge` too). Drawn above the content, never in the way of the pointer. */
+/* The document column's page. */
 .doc-surface {
   position: relative;
+  background: var(--bg);
 }
-.doc-surface::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  pointer-events: none;
-  box-shadow: inset 0 0 12px var(--shadow-doc);
+/* The controls of the boards (docs/design/m9/boards/amark.css). */
+@layer components {
+  .am-btn {
+    display: inline-flex;
+    height: 28px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 10px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .am-btn:hover:not(:disabled) {
+    background-image: linear-gradient(var(--hover), var(--hover));
+  }
+  .am-btn:disabled,
+  .am-btn[aria-disabled="true"] {
+    color: var(--disabled);
+    border-color: var(--line);
+    cursor: default;
+  }
+  .am-btn-primary,
+  .am-btn-primary:disabled {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .am-btn-primary:disabled {
+    opacity: 0.45;
+  }
+  .am-btn-icon {
+    width: 28px;
+    padding: 0;
+  }
+  .am-btn-quiet {
+    border-color: transparent;
+    background: transparent;
+  }
+  /* A group of switches in one frame; the one that is on is filled. */
+  .am-seg {
+    display: inline-flex;
+    flex: none;
+    overflow: hidden;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+  }
+  .am-seg button {
+    display: inline-flex;
+    height: 26px;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 10px;
+    background: transparent;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .am-seg button:hover:not([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], :disabled) {
+    background: var(--hover);
+  }
+  .am-seg [aria-pressed="true"],
+  .am-seg [aria-selected="true"],
+  .am-seg [aria-checked="true"] {
+    background: var(--accent-solid);
+    color: var(--accent-fg);
+    font-weight: 700;
+  }
+  .am-seg :focus-visible {
+    outline-offset: -3px;
+  }
+  .am-seg [aria-pressed="true"]:focus-visible,
+  .am-seg [aria-selected="true"]:focus-visible,
+  .am-seg [aria-checked="true"]:focus-visible {
+    outline-color: var(--accent-fg);
+  }
+  /* "Waiting for you": the chip in the title bar. */
+  .am-chip-wait {
+    display: inline-flex;
+    height: 24px;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px;
+    border: 2px solid var(--wait-line);
+    border-radius: 12px;
+    background: var(--wait-bg);
+    color: var(--wait-fg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  /* The strip's marker for a request that waits. */
+  .am-marker-wait {
+    display: flex;
+    width: 48px;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 0;
+    border: 2px solid var(--wait-line);
+    border-radius: var(--radius-md);
+    background: var(--wait-bg);
+    color: var(--wait-fg);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  /* A request that waits for the user (board A2, A7). Quiet text inside takes the card's own
+     colour: the usual hint colours do not hold on amber. */
+  .am-request {
+    --faint: var(--wait-fg);
+    --muted: var(--wait-fg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border: 2px solid var(--wait-line);
+    border-radius: var(--radius-lg);
+    background: var(--wait-bg);
+    color: var(--wait-fg);
+  }
+  .am-request .am-request-btn {
+    height: auto;
+    min-height: 28px;
+    max-width: 100%;
+    padding-block: 4px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .am-request .am-request-btn:not(.am-btn-primary) {
+    color: var(--fg);
+  }
+  /* A short code (D, A, P, C; a change's tag) in a frame of its own colour. */
+  .am-tag {
+    display: inline-block;
+    flex: none;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    padding: 0 4px;
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .am-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+  .am-card-on {
+    border: 2px solid var(--accent);
+    background: var(--selected);
+  }
 }
+
+/* The selection menu (board A25): words, not pictures. */
+.milkdown .milkdown-toolbar {
+  padding: 2px;
+  border: 1px solid var(--line);
+}
+.milkdown .milkdown-toolbar .toolbar-item {
+  width: auto;
+  min-width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+}
+.milkdown .milkdown-toolbar .divider {
+  height: 18px;
+  margin: 5px 2px;
+}
+.milkdown .milkdown-toolbar .toolbar-item .milkdown-icon {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+.am-tb {
+  font: 12px/1 var(--font-sans);
+  color: var(--fg);
+  white-space: nowrap;
+}
+.am-tb-bold {
+  font-weight: 700;
+}
+.am-tb-italic {
+  font-style: italic;
+}
+.am-tb-strike {
+  text-decoration: line-through;
+}
+.am-tb-code {
+  font-family: var(--font-mono);
+}
+.milkdown .milkdown-toolbar .toolbar-item.active {
+  background: var(--selected);
+}
+.milkdown .milkdown-toolbar .toolbar-item.active .am-tb {
+  font-weight: 700;
+}
+
+/* A box around a message field: the focus ring is the box's, not a frame inside it. (The class twice,
+   to outrank the general focus rule.) */
+.am-field:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.am-field.am-field textarea:focus-visible {
+  outline: none;
+}
+
 .btn-sep {
   width: 1px;
   height: 16px;
@@ -430,7 +652,7 @@ select:focus-visible {
    trip) but are shown small and muted. The class is a decoration (features/editor/htmlComments.ts). */
 .milkdown .ProseMirror .amark-html-comment {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 12px;
   user-select: none;
 }
 
@@ -727,12 +949,16 @@ select:focus-visible {
 .am-anchor {
   background: var(--comment-wash);
   border-radius: 2px;
+  text-decoration: underline wavy var(--comment);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
 }
 .am-anchor-focus {
   background: var(--comment-wash-focus);
 }
 .am-cards-off .am-anchor {
   background: none;
+  text-decoration: none;
 }
 .cm-am-marker {
   font-size: 0.86em;
@@ -741,42 +967,37 @@ select:focus-visible {
 .cm-am-anchor {
   background: var(--comment-wash);
   border-radius: 2px;
-  border-bottom: 1.5px solid var(--comment);
+  text-decoration: underline wavy var(--comment);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
 }
 .cm-am-anchor-focus {
   background: var(--comment-wash-focus);
 }
 .am-cards-off .cm-am-anchor {
   background: none;
-  border-bottom-color: transparent;
+  text-decoration: none;
 }
 .cm-am-chip {
-  display: inline-block;
-  min-width: 14px;
-  padding: 0 4px;
   margin: 0 1px;
-  border-radius: 7px;
-  background: var(--comment-chip);
-  color: var(--fg);
-  font-size: 0.72em;
-  line-height: 1.5;
-  text-align: center;
   vertical-align: 1px;
   cursor: pointer;
 }
-.cm-am-chip-end {
-  min-width: 0;
-  padding: 0 1px;
+/* The marker as it is in the file, shortened and muted, behind the comment's tag (board A12). */
+.cm-am-marker-note {
+  margin-left: 2px;
+  color: var(--faint);
+  user-select: none;
 }
 
 /* Review: a wash plus an underline per origin, each with its own line style so that the origins do not
-   rest on colour: You solid, Agent dashed, Outside AMark dotted, You + agent double; deletions are
+   rest on colour: You solid, Agent dotted, Outside AMark dashed, You + agent double; deletions are
    struck through. Text colour is not changed for insertions, so contrast holds. */
 .am-ins {
   border-radius: 2px;
   cursor: pointer;
   text-decoration-line: underline;
-  text-decoration-thickness: 1.5px;
+  text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
 .am-ins-app {
@@ -786,13 +1007,12 @@ select:focus-visible {
 }
 .am-ins-agent {
   background: var(--rv-agent-bg);
-  text-decoration-style: dashed;
+  text-decoration-style: dotted;
   text-decoration-color: var(--rv-agent);
 }
 .am-ins-incoming {
   background: var(--rv-incoming-bg);
-  text-decoration-style: dotted;
-  text-decoration-thickness: 2px;
+  text-decoration-style: dashed;
   text-decoration-color: var(--rv-incoming);
 }
 .am-ins-mixed {
@@ -838,9 +1058,46 @@ select:focus-visible {
   color: var(--faint);
   user-select: none;
 }
+/* The selected change: a box drawn inside its own text, so that it never covers the letters beside it
+   nor the box of a deletion next to it. A change the view draws in pieces (a comment anchored in it,
+   bold inside it, a deletion beside its insertion) leaves the edges between its pieces open. */
 .am-focus {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  --am-box: 2px;
+  box-shadow:
+    inset 0 var(--am-box) 0 var(--focus),
+    inset 0 calc(-1 * var(--am-box)) 0 var(--focus),
+    inset var(--am-box) 0 0 var(--focus),
+    inset calc(-1 * var(--am-box)) 0 0 var(--focus);
+}
+.am-focus.am-open-start {
+  box-shadow:
+    inset 0 var(--am-box) 0 var(--focus),
+    inset 0 calc(-1 * var(--am-box)) 0 var(--focus),
+    inset calc(-1 * var(--am-box)) 0 0 var(--focus);
+}
+.am-focus.am-open-end {
+  box-shadow:
+    inset 0 var(--am-box) 0 var(--focus),
+    inset 0 calc(-1 * var(--am-box)) 0 var(--focus),
+    inset var(--am-box) 0 0 var(--focus);
+}
+.am-focus.am-open-start.am-open-end {
+  box-shadow:
+    inset 0 var(--am-box) 0 var(--focus),
+    inset 0 calc(-1 * var(--am-box)) 0 var(--focus);
+}
+/* A change decided together with the selected one (the other half of a footnote): a dashed frame. */
+.am-partner {
+  outline: 1px dashed var(--focus);
+  outline-offset: -1px;
+}
+@media (forced-colors: active) {
+  .am-focus {
+    outline: 2px solid Highlight;
+  }
+  .am-partner {
+    outline: 1px dashed Highlight;
+  }
 }
 /* Origin badges (drawer, change bar): the word, on the origin's wash */
 /* A passage pointed at for a moment: where a proposal wants to change something. */
@@ -850,51 +1107,253 @@ select:focus-visible {
   border-radius: 2px;
 }
 .rv-badge {
-  border-radius: var(--radius-sm);
-  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 5px;
   font-size: var(--text-tiny);
-  line-height: 16px;
+  line-height: 15px;
+  background: var(--bg);
 }
 .rv-badge-incoming {
-  background: var(--rv-incoming-bg);
   color: var(--rv-incoming-fg);
 }
 .rv-badge-app {
-  background: var(--rv-app-bg);
   color: var(--rv-app-fg);
 }
 .rv-badge-agent {
-  background: var(--rv-agent-bg);
   color: var(--rv-agent-fg);
 }
 .rv-badge-mixed {
-  background: var(--rv-mixed-bg);
   color: var(--rv-mixed-fg);
 }
 
-/* Narrow editor column (e.g. a 900px window with sidebar and drawer open): the comment rail would leave
-   a one-word column, so cards open as a popover instead (anchors stay highlighted) and the side padding tightens. */
+/* ---- review in the margin (M9) ---- */
+
+/* A tag that is a button: in the text, on a card, in the review bar and on the strip. The selected
+   one has a heavier frame and the selection's fill, so that it does not rest on colour. */
+button.am-tag-btn {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  user-select: none;
+}
+button.am-tag-btn[aria-pressed="true"],
+.cm-am-chip[aria-pressed="true"] {
+  border-width: 2px;
+  background: var(--selected);
+}
+/* Inside the editors the frame is stated again: Milkdown's rules for buttons are unlayered. */
+.milkdown .ProseMirror button.am-tag-btn,
+.cm-content button.am-tag-btn {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  vertical-align: 2px;
+  text-decoration: none;
+}
+.milkdown .ProseMirror button.am-tag-btn[aria-pressed="true"],
+.cm-content button.am-tag-btn[aria-pressed="true"] {
+  border-width: 2px;
+  background: var(--selected);
+}
+.milkdown .ProseMirror button.am-tag-proposal,
+.cm-content button.am-tag-proposal {
+  border-style: dashed;
+}
+.am-tag-agent {
+  color: var(--rv-agent-fg);
+}
+.am-tag-app {
+  color: var(--rv-app-fg);
+}
+.am-tag-incoming {
+  color: var(--rv-incoming-fg);
+}
+.am-tag-comment {
+  color: var(--fg);
+}
+.am-tag-proposal {
+  border-style: dashed !important;
+  color: var(--rv-agent-fg);
+}
+.am-tag-conflict {
+  color: var(--danger);
+}
+.am-cards-off .ProseMirror .am-tag-comment {
+  display: none;
+}
+/* Proposed text: drawn dashed where it would stand, and said not to be in the file. */
+.am-ghost {
+  display: inline;
+  margin: 0 2px;
+  /* Proposed text reads as body text wherever it stands, also beside a heading. */
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: var(--lh-body);
+  user-select: none;
+}
+.cm-content .am-ghost {
+  font-size: var(--text-source);
+  line-height: var(--lh-source);
+}
+.am-ghost-block {
+  display: block;
+  margin: 4px 0;
+}
+.am-ghost-text {
+  border: 1.5px dashed var(--rv-agent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--faint);
+  white-space: pre-wrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.am-ghost-note {
+  margin-left: 4px;
+  color: var(--faint);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.am-ghost.am-cur .am-ghost-text {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.am-prop-old {
+  border-radius: 2px;
+  outline: 1.5px dashed var(--rv-agent);
+  outline-offset: 1px;
+}
+/* The passage a conflict is about. */
+.am-conflict {
+  border-radius: 2px;
+  outline: 1.5px solid var(--danger);
+  outline-offset: 2px;
+}
+.am-conflict.am-cur {
+  outline-width: 2.5px;
+}
+/* A block whose changes are stacked into one card: a bar on its left edge. */
+.ProseMirror .am-block-bar {
+  position: relative;
+}
+.ProseMirror .am-block-bar::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -12px;
+  width: 3px;
+  background: var(--accent);
+  content: "";
+}
+.cm-line.am-block-bar {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.am-kbd {
+  flex: none;
+  white-space: nowrap;
+  margin-left: 2px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.am-meter {
+  display: inline-block;
+  height: 7px;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+.am-meter i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+/* Six choices of one switch, three to a row. */
+.am-seg.am-seg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.am-seg.am-seg-grid button {
+  height: auto;
+  min-height: 34px;
+  padding: 3px 4px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+}
+.am-thread-answer,
+.am-thread-answer * {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* The document column. The reading column keeps its width (stores/layoutFit.ts); the side padding
+   around it gives way first, and in a very narrow column the editors tighten theirs too. */
 .doc-root {
   container-type: inline-size;
 }
-@container (max-width: 600px) {
-  .comment-host {
-    padding-right: 0 !important;
-  }
+@container (max-width: 704px) {
   .milkdown .ProseMirror,
   .amark-column {
-    padding-left: 20px;
-    padding-right: 20px;
+    max-width: calc(var(--measure) + 28px);
+    padding-left: 14px;
+    padding-right: 14px;
   }
+}
+@container (max-width: 600px) {
   .cm-line {
     padding: 0 16px !important;
   }
 }
 
+/* An image from a host that was not allowed: the way to allow it stands at the image. */
+.amark-allow-host {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px;
+  vertical-align: middle;
+  font-size: 12px;
+  color: var(--faint);
+  user-select: none;
+}
+.amark-allow-host-block {
+  display: flex;
+  margin: 4px 0 8px;
+}
+.amark-allow-host > span {
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+/* With front matter above it, the page starts closer to it. */
+[data-testid="front-matter"] + div .milkdown .ProseMirror {
+  padding-top: 14px;
+}
+
 /* ---- writing modes (M4a) ---- */
 .milkdown .ProseMirror .amark-dim,
 .cm-editor .cm-dim {
-  opacity: 0.3;
+  /* The rest recedes and stays readable: about 5:1 in both themes. */
+  opacity: 0.68;
 }
 .milkdown .ProseMirror.amark-focus > *,
 .milkdown .ProseMirror.amark-focus li,

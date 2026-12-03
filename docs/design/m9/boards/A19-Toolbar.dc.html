@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A14 Toolbar, Agent mode menu, panel toggles and toasts</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="seg" aria-label="Panels">
+<button class="on" aria-pressed="true" aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button>
+<button class="on" aria-pressed="true"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>Margin 0</button>
+<button aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM2 8h12M8 2c-3 3-3 9 0 12M8 2c3 3 3 9 0 12"/></svg>Web</button>
+<button aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v8H7l-3 3v-3H2z"/></svg>Chat</button>
+</span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button class="on" aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<nav class="side" aria-label="Files">
+<div class="row h">Specs<span class="sp"></span><span class="mut">mode</span></div>
+<a class="f" href="#doc">AGENTS.md<span class="sp"></span><span class="tag">P</span></a>
+<a class="f on" href="#doc">specs/retrieval.md<span class="sp"></span><span class="tag">D</span></a>
+<a class="f" href="#doc">specs/tools.md<span class="sp"></span><span class="tag">A</span></a>
+<a class="f" href="#doc">specs/evals.md<span class="sp"></span><span class="tag">P</span></a>
+<a class="f" href="#doc">.amark/policy.toml<span class="sp"></span><span class="tag">P</span></a>
+<div class="mut" style="margin-top: auto">D direct · A audit · P propose · C comment</div>
+</nav>
+<div class="center" style="position: relative">
+<div class="bar">
+<button class="b">Heading<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<button class="b ic" aria-label="Bold"><b>B</b></button>
+<button class="b ic" aria-label="Italic"><i>I</i></button>
+<button class="b ic" aria-label="Strikethrough"><s>S</s></button>
+<button class="b ic mono" aria-label="Code">&lt;&gt;</button>
+<span class="vr"></span>
+<button class="b">Link</button>
+<button class="b">Image</button>
+<button class="b">Comment</button>
+<button class="b">Cite</button>
+<button class="b">More</button>
+<span class="sp"></span>
+<button class="b" aria-expanded="true"><span class="tag">D</span>Agent: Direct<svg class="i" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></button>
+</div>
+<section class="card" aria-label="Agent mode for this file" style="position: absolute; top: 44px; right: 12px; width: 330px; z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,.18)">
+<div class="row h">Agent mode for <span class="mono">specs/retrieval.md</span></div>
+<button class="card on" style="text-align: left"><span class="row"><span class="tag">D</span><span class="h">Direct</span><span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg></span><span class="mut">Agents write freely; you review each run's changes afterwards.</span></button>
+<button class="card" style="text-align: left"><span class="row"><span class="tag">A</span><span class="h">Audit</span></span><span class="mut">Agents write and commit; you review git commits since your last review.</span></button>
+<button class="card" style="text-align: left"><span class="row"><span class="tag">P</span><span class="h">Propose</span></span><span class="mut">Agents may only propose edits; nothing changes until you approve.</span></button>
+<button class="card" style="text-align: left"><span class="row"><span class="tag">C</span><span class="h">Comment</span></span><span class="mut">Agents may only add comments and replies; the text stays yours.</span></button>
+<hr>
+<div class="mut">Why Direct: no rule matches this file in <span class="mono">policy.toml</span>, so the default applies. Choosing a mode writes a rule there.</div>
+</section>
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context.</p>
+<h2>Requirements</h2>
+<ul>
+<li>Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li>Agents should try to keep context small.</li>
+<li>Chunks are 800 tokens with 100 overlap.</li>
+</ul>
+<h2>Precedence</h2>
+<p>When two specs disagree, the newer one wins.</p>
+<h2>Open questions</h2>
+<ul><li>Who approves changes to this file?</li></ul>
+</article>
+</main>
+<div style="position: absolute; right: 12px; bottom: 58px; width: 320px; display: flex; flex-direction: column; gap: 6px">
+<div class="card" style="border-color: var(--err)"><div class="row" style="flex-wrap: nowrap"><svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg><span>Export failed: pandoc was not found. Set its path in Settings &gt; Tools.</span><button class="b ic q" aria-label="Dismiss"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div>
+<div class="card"><div class="row"><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>Version saved<span class="sp"></span><span class="mut">goes away by itself</span></div></div>
+</div>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<input type="text" aria-label="Message to agent" placeholder="Give the agent a task, or ask about this spec">
+<button class="b">Claude</button>
+<button class="b p">Send</button>
+</div>
+</div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed">
+<button aria-label="Changes: 0"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>0</button>
+<button aria-label="Comments: 0"><svg class="i" viewBox="0 0 16 16"><path d="M3 3h10v7H8l-3 3v-3H3z"/></svg>0</button>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (default)</span><span class="sp"></span><span>Agent: idle</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -389,7 +389,7 @@ every branch into `main` and verifies findings before they are fixed.
   files (`lib.rs` command list, `mcp/registry.rs`, `src/lib/ipc.ts`, `commands/mod.rs`) additively.
 - `pnpm install --frozen-lockfile` once per worktree. Rust target stays inside the worktree.
 - Real-app checks without the dev server (port 1420 is shared): `pnpm build`, then
-  `cd src-tauri && cargo build --features tauri/custom-protocol` (embeds `dist/`), run
+  `cd src-tauri && cargo build --features tauri/custom-protocol` (embeds `dist/`), run (through `scripts/verify-run.sh`, see CLAUDE.md)
   `target/debug/amark` with `AMARK_MULTI_INSTANCE=1`, an isolated `HOME` and the env hooks in
   `src-tauri/src/snapshot.rs`. Only one real-app run at a time across all streams (window focus):
   take the lock with `mkdir` on a shared lock folder (e.g. `/tmp/amark-e2e.lock`) (retry until it succeeds), remove it when
@@ -669,3 +669,7 @@ real-app run with the real `codex` (a few short turns on the author's own accoun
 3. **Hardening (Opus 5.5 medium)**, **security (Fable 5.2 medium)**: Codex sandbox read boundary
    with the real binary, no path around the cards, approval races, protocol version drift.
 4. **Review (GPT-6.2 Astra)**, fixes, release build, public repo update.
+
+## M9: Review in the margin (design A)
+
+A new layout from the author's design session: review cards in a margin beside the text, one pane on the right for Chat, Web and Sources, the agent as one line under the document, and the drawer removed. The spec, the boards and the phases are in [docs/design/m9/SPEC.md](design/m9/SPEC.md).

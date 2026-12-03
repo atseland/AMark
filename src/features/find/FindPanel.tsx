@@ -4,16 +4,19 @@ import { useDocuments } from "../../stores/documents";
 import { Icon } from "../../components/Icon";
 import { getEditor } from "../editor/formatCommands";
 import { activeFindAdapter, useFind } from "./store";
+import { useVersions } from "../versions/store";
 import "./find.css";
+import { announce } from "../review/announce";
 
 function Toggle({ on, label, title, onClick }: { on: boolean; label: string; title: string; onClick: () => void }) {
   return (
     <button
       type="button"
       title={title}
+      aria-label={title}
       aria-pressed={on}
       onClick={onClick}
-      className={`h-6 min-w-6 rounded px-1 text-[11.5px] ${on ? "bg-accent/20 font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg"}`}
+      className={`h-6 min-w-6 rounded px-1 text-[12px] ${on ? "bg-accent/20 font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg"}`}
     >
       {label}
     </button>
@@ -22,6 +25,11 @@ function Toggle({ on, label, title, onClick }: { on: boolean; label: string; tit
 
 const btn = "h-6 rounded px-2 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent";
 
+/** The counter beside the field: "3 of 12", "No results", "Invalid pattern" or nothing. */
+export function findCounter(query: string, status: { error?: string; count: number; current: number }): string {
+  return query === "" ? "" : status.error ? "Invalid pattern" : status.count === 0 ? "No results" : `${status.current + 1} of ${status.count}`;
+}
+
 /** Find / replace bar for the active document; drives the Formatted or Source editor through its find adapter. */
 export function FindPanel() {
   const f = useFind();
@@ -29,6 +37,8 @@ export function FindPanel() {
   const view = useDocuments((s) => s.docs.find((d) => d.id === s.activeId)?.view);
   const text = useDocuments((s) => s.docs.find((d) => d.id === s.activeId)?.text);
   const input = useRef<HTMLInputElement>(null);
+  // An old version stands in the document's place: nothing may be replaced in the text behind it.
+  const readOnly = useVersions((s) => !!activeId && !!s.viewing[activeId]);
   const { open, query, flags, setStatus } = f;
 
   // Push the query into the visible editor; clear it when the panel closes or the editor changes.
@@ -68,6 +78,17 @@ export function FindPanel() {
     }
   }, [open, f.focusTick]);
 
+  // The counter is said when it settles (not at every keystroke): "3 of 12", "No results".
+  const said = findCounter(query, f.status);
+  useEffect(() => {
+    if (!open || !said) return;
+    const t = setTimeout(() => announce(query ? `${said}${f.status.count && !f.status.error ? " matches" : ""}` : said), 450);
+    return () => clearTimeout(t);
+  }, [open, said, query, f.status.count, f.status.error]);
+  useEffect(() => {
+    if (open && f.message) announce(f.message);
+  }, [open, f.message]);
+
   // F3 / Shift-F3 have no menu accelerator (the menu carries Mod-G), so listen for them here.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -84,7 +105,7 @@ export function FindPanel() {
 
   if (!open) return null;
   const { status } = f;
-  const counter = f.query === "" ? "" : status.error ? "Invalid pattern" : status.count === 0 ? "No results" : `${status.current + 1} of ${status.count}`;
+  const counter = findCounter(f.query, status);
 
   return (
     <div
@@ -123,7 +144,7 @@ export function FindPanel() {
           spellCheck={false}
           className={`h-6 min-w-0 flex-1 rounded border bg-bg px-2 outline-none focus:border-accent ${status.error ? "border-danger" : "border-control"}`}
         />
-        <span className={`w-20 shrink-0 text-right text-[11.5px] ${status.error ? "text-danger" : "text-faint"}`} title={status.error}>
+        <span className={`w-20 shrink-0 text-right text-[12px] ${status.error ? "text-danger" : "text-faint"}`} title={status.error}>
           {counter}
         </span>
         <Toggle on={f.flags.caseSensitive} label="Aa" title="Match case" onClick={() => f.setFlags({ caseSensitive: !f.flags.caseSensitive })} />
@@ -144,6 +165,7 @@ export function FindPanel() {
           <input
             value={f.replacement}
             onChange={(e) => f.setReplacement(e.target.value)}
+            disabled={readOnly}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -156,11 +178,11 @@ export function FindPanel() {
             spellCheck={false}
             className="h-6 min-w-0 flex-1 rounded border border-control bg-bg px-2 outline-none focus:border-accent"
           />
-          <span className="w-20 shrink-0 text-right text-[11.5px] text-faint">{f.message}</span>
-          <button type="button" className={btn} disabled={!status.count} onClick={f.replaceOne} title="Replace this match (Enter)">
+          <span className="w-20 shrink-0 text-right text-[12px] text-faint">{f.message}</span>
+          <button type="button" className={btn} disabled={!status.count || readOnly} onClick={f.replaceOne} title={readOnly ? "Replace this match (Enter): not while an old version is shown" : "Replace this match (Enter)"}>
             Replace
           </button>
-          <button type="button" className={btn} disabled={!status.count} onClick={f.replaceEvery} title="Replace all matches (⌘Enter)">
+          <button type="button" className={btn} disabled={!status.count || readOnly} onClick={f.replaceEvery} title={readOnly ? "Replace all matches (⌘Enter): not while an old version is shown" : "Replace all matches (⌘Enter)"}>
             All
           </button>
         </div>

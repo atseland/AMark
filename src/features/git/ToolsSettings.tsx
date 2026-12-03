@@ -49,7 +49,7 @@ function ToolRow({ tool, onSaved }: { tool: ToolInfo; onSaved: () => void }) {
     <div className="border-b border-line py-3 last:border-0" data-testid={`tool-${tool.name}`}>
       <div className="flex items-baseline gap-2">
         <span className="text-[13px] font-medium">{meta.title}</span>
-        <span className="text-[11.5px] text-faint">{meta.used}</span>
+        <span className="text-[12px] text-faint">{meta.used}</span>
       </div>
       {tool.path ? (
         <div className="mt-0.5 text-[12px]">
@@ -61,7 +61,7 @@ function ToolRow({ tool, onSaved }: { tool: ToolInfo; onSaved: () => void }) {
       ) : (
         <div className="mt-0.5 text-[12px] text-danger">Not found. Install it, or enter its path below.</div>
       )}
-      {tool.override_problem && <div className="mt-0.5 text-[11.5px] text-danger">The path set here is not used: {tool.override_problem}</div>}
+      {tool.override_problem && <div className="mt-0.5 text-[12px] text-danger">The path set here is not used: {tool.override_problem}</div>}
       <div className="mt-1.5 flex gap-1">
         <TextSetting
           label={`Path to ${meta.title}`}
@@ -98,7 +98,7 @@ function Snippet({ title, text }: { title: string; text: string }) {
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="mt-0.5 overflow-x-auto rounded bg-hover px-2 py-1.5 font-mono text-[11.5px] select-text">{text}</pre>
+      <pre className="mt-0.5 overflow-x-auto rounded bg-hover px-2 py-1.5 font-mono text-[12px] select-text">{text}</pre>
     </div>
   );
 }

@@ -561,8 +561,8 @@ export function newLabel(text: string, random: () => string = randomHex8): strin
   throw new Error("could not find a free citation label");
 }
 
-/** Where the reference goes: right after a piece of the text, or at the end of a 1-based line. */
-export type Place = { afterText: string } | { line: number };
+/** Where the reference goes: right after a piece of the text, at the end of a 1-based line, or at an offset (the user's cursor). */
+export type Place = { afterText: string } | { line: number } | { at: number };
 
 /** One replacement of `text.slice(from, to)`; offsets into the document the insertion was made on. */
 export interface TextEdit {
@@ -702,6 +702,35 @@ function positionAtLine(text: string, line: number, bodyStart: number): { pos: n
   return "pos" in r ? r : { error: `line ${line} is part of ${r.error}; give a line of text.` };
 }
 
+function positionAtOffset(text: string, at: number, bodyStart: number): { pos: number } | { error: string } {
+  let pos = Math.min(Math.max(at, 0), text.length);
+  // Behind the words, not behind the space or line break after them.
+  while (pos > bodyStart && /[ \t\r\n]/.test(text[pos - 1]!)) pos--;
+  const r = settle(text, pos, bodyStart);
+  return "pos" in r ? r : { error: `A citation cannot go here: it is ${r.error}. Put the cursor behind the sentence you are citing.` };
+}
+
+/**
+ * `text` with the footnote of citation `label` rewritten to cite another capture: the reference
+ * stays where it is, and what the user wrote behind the footnote stays too.
+ */
+export function retargetCitation(text: string, label: string, citation: Omit<Citation, "label">): { ok: true; text: string } | { ok: false; error: string } {
+  const old = scanCitations(text).find((c) => c.label === label);
+  if (!old) return { ok: false, error: "That citation is not in the text any more." };
+  const quote = collapse(citation.quote);
+  if (!quote) return { ok: false, error: "The quote is empty." };
+  if (!SOURCE_ID_RE.test(citation.source_id)) return { ok: false, error: `"${citation.source_id}" is not a source id (src_ + 16 hex characters).` };
+  const def = text.slice(old.defLabel.from, old.def.to);
+  const comment = /<!--\s*amark-cite\s+\{[\s\S]*?\}\s*-->/.exec(def);
+  const tail = comment ? def.slice(comment.index + comment[0].length) : "";
+  const next = text.slice(0, old.defLabel.from) + formatDefinition({ ...citation, label, quote }) + tail + text.slice(old.def.to);
+  const made = scanCitations(next).find((c) => c.label === label);
+  if (!made || made.source_id !== citation.source_id || made.refs.length !== old.refs.length) {
+    return { ok: false, error: "This footnote could not be rewritten safely. Edit it in the Source view." };
+  }
+  return { ok: true, text: next };
+}
+
 /**
  * The document with a new citation: the reference at `place`, the definition at the very end (so
  * after any footnote definitions already there), a blank line before it. Everything else keeps its
@@ -712,7 +741,7 @@ export function insertCitation(text: string, citation: Omit<Citation, "label"> &
   if (!quote) return fail("The quote is empty.");
   if (!SOURCE_ID_RE.test(citation.source_id)) return fail(`"${citation.source_id}" is not a source id (src_ + 16 hex characters).`);
   const bodyStart = text.length - splitFrontMatter(text).body.length;
-  const at = "afterText" in place ? positionAfterText(text, place.afterText, bodyStart) : positionAtLine(text, place.line, bodyStart);
+  const at = "afterText" in place ? positionAfterText(text, place.afterText, bodyStart) : "line" in place ? positionAtLine(text, place.line, bodyStart) : positionAtOffset(text, place.at, bodyStart);
   if ("error" in at) return fail(at.error);
   const label = citation.label ?? newLabel(text);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";

@@ -6,7 +6,7 @@ import type { LinkTarget } from "./linkEdit";
 import { useLinkDialog } from "./linkDialogStore";
 
 const INPUT = "mt-1.5 w-full rounded-md border border-control bg-bg px-2.5 py-1.5 text-[13px] outline-none focus:border-accent";
-const LABEL = "block text-[11px] font-medium tracking-wide text-faint uppercase";
+const LABEL = "block text-[12px] font-medium tracking-wide text-faint uppercase";
 
 function Open({ target }: { target: LinkTarget }) {
   const { hide, apply } = useLinkDialog.getState();

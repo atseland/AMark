@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clampToViewport } from "../lib/clamp";
-import { formatFit } from "../features/workspace/formatFit";
+import { formatFit, TOOL_WIDTHS } from "../features/workspace/formatFit";
+import { TOOLS } from "../features/workspace/formatTools";
 import { revealScroll, rovingTarget, splitName } from "./strip";
 
 describe("tab rows", () => {
@@ -31,19 +32,15 @@ describe("tab rows", () => {
 });
 
 describe("toolbar and menus", () => {
-  it("shows the formatting buttons that fit, leaving room for the menu", () => {
-    expect(formatFit(400, 7, [3])).toBe(7);
-    expect(formatFit(221, 7, [3])).toBe(7);
-    expect(formatFit(220, 7, [3])).toBe(5);
-    expect(formatFit(120, 7, [3])).toBe(3);
-    expect(formatFit(40, 7, [3])).toBe(0);
-    expect(formatFit(0, 7, [3])).toBe(0);
-  });
-
-  it("counts every separator that comes before a shown button", () => {
-    expect(formatFit(322, 10, [4, 7])).toBe(10);
-    expect(formatFit(321, 10, [4, 7])).toBe(8);
-    expect(formatFit(165, 10, [4, 7])).toBe(4);
+  it("shows the formatting buttons that fit; the rest go into More", () => {
+    const ids = TOOLS.map((t) => t.id);
+    const all = ids.reduce((n, id) => n + TOOL_WIDTHS[id]!, 0);
+    expect(formatFit(all, ids)).toBe(ids.length);
+    expect(formatFit(all - 1, ids)).toBe(ids.length - 1);
+    // The four letters first; Link, Image and Comment give way before them.
+    expect(formatFit(140, ids)).toBe(4);
+    expect(formatFit(0, ids)).toBe(0);
+    expect(formatFit(-50, ids)).toBe(0);
   });
 
   it("keeps a menu inside the window", () => {

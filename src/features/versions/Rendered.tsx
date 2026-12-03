@@ -7,6 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { stripMarkers } from "../comments/markers";
 import { splitFrontMatter } from "../editor/fidelity";
+import { rehypeMarks, SENTINELS } from "./marked";
 
 const components: Components = {
   a: ({ href, children }) => (
@@ -23,12 +24,12 @@ const components: Components = {
 
 export const RenderedVersion = memo(function RenderedVersion({ text }: { text: string }) {
   const { front, body } = splitFrontMatter(stripMarkers(text));
-  const head = front.replace(/^\uFEFF/, "").trim();
+  const head = front.replace(/^\uFEFF/, "").replace(SENTINELS, "").trim();
   return (
     <div className="version-render" data-testid="version-rendered">
       {head && <pre className="version-front">{head}</pre>}
       {/* Cite comments are bookkeeping (and raw HTML, which is not drawn anyway). */}
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeMarks]} components={components}>
         {withoutCiteComments(body)}
       </ReactMarkdown>
     </div>

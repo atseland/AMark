@@ -18,6 +18,7 @@ use super::AgentUse;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::oneshot;
@@ -80,13 +81,18 @@ pub async fn run(app: &AppHandle, op: BrowserOp) -> Result<Value, BrowserError> 
 
 /// Runs `op` on `tab`, or on the active tab.
 pub async fn run_on(app: &AppHandle, tab: Option<u32>, op: BrowserOp) -> Result<Value, BrowserError> {
+    run_by(app, tab, op, None).await
+}
+
+/// [`run_on`] for the chat `by` (its session id): the tab's mark is that chat's.
+pub async fn run_by(app: &AppHandle, tab: Option<u32>, op: BrowserOp, by: Option<&str>) -> Result<Value, BrowserError> {
     let id = match tab {
         Some(t) if super::inner(app, |g| g.tabs.get(t).is_some_and(|t| t.background.is_none())) => t,
         Some(t) => return Err(super::no_such_tab(t)),
         None => super::active_id(app),
     };
     // The tab strip shows the user which tab the agent is in.
-    let _using = op.agent_use().map(|what| super::agent_uses(app, id, what));
+    let _using = op.agent_use().map(|what| super::agent_uses(app, id, what, by));
     match op {
         BrowserOp::Open { url, new_tab } => {
             app.emit_show();
@@ -94,7 +100,7 @@ pub async fn run_on(app: &AppHandle, tab: Option<u32>, op: BrowserOp) -> Result<
             let mut _in_new = None;
             let id = if new_tab == Some(true) {
                 let new = super::open_tab(app, None, true, None).await?;
-                _in_new = Some(super::agent_uses(app, new, AgentUse::Acting));
+                _in_new = Some(super::agent_uses(app, new, AgentUse::Acting, by));
                 new
             } else {
                 if tab.is_some() {
@@ -233,12 +239,42 @@ pub async fn identify(app: &AppHandle, id: u32, r#ref: Option<&str>, choice: Opt
 
 /// Outlines the element behind `ref` on tab `id` until [`unmark`] (an approval card waits for
 /// it). False: nothing was outlined.
-pub async fn mark(app: &AppHandle, id: u32, r#ref: &str, mark_id: &str) -> bool {
+pub async fn mark(app: &AppHandle, id: u32, r#ref: &str, mark_id: &str, action: &str) -> bool {
     let Some(wv) = app.get_webview(&super::label_of(id)) else { return false };
-    matches!(tokio::time::timeout(IDENTIFY_TIMEOUT, agent(&wv, "mark", json!({ "ref": r#ref, "id": mark_id }))).await, Ok(Ok(v)) if v["marked"] == json!(true))
+    let marked = matches!(tokio::time::timeout(IDENTIFY_TIMEOUT, agent(&wv, "mark", json!({ "ref": r#ref, "id": mark_id, "action": action }))).await, Ok(Ok(v)) if v["marked"] == json!(true));
+    if marked {
+        MARKS.fetch_add(1, Ordering::Relaxed);
+    }
+    marked
+}
+
+/// How many marks are out (every [`mark`] that held is ended by one [`unmark`]). While there are
+/// any, a picture of a page is taken without AMark's label in it ([`screenshot_png`]).
+static MARKS: AtomicUsize = AtomicUsize::new(0);
+/// A page that does not answer at once keeps its label in the picture rather than hold it up.
+const HINTS_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// Hides the page's labels for one picture: the hold to give back to [`release_hints`].
+async fn hide_hints(wv: &Webview) -> Option<u64> {
+    let answer = tokio::time::timeout(HINTS_TIMEOUT, agent(wv, "hints", json!({ "show": false }))).await.ok()?.ok()?;
+    answer.get("hold").and_then(Value::as_u64)
+}
+
+/// Ends this picture's hold only: another picture still being taken keeps the labels hidden.
+async fn release_hints(wv: &Webview, hold: Option<u64>) {
+    let Some(hold) = hold else { return };
+    let _ = tokio::time::timeout(HINTS_TIMEOUT, agent(wv, "hints", json!({ "show": true, "hold": hold }))).await;
 }
 
 pub async fn unmark(app: &AppHandle, id: u32, mark_id: &str) {
+    // One less, never below none.
+    let mut n = MARKS.load(Ordering::Relaxed);
+    while n > 0 {
+        match MARKS.compare_exchange_weak(n, n - 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(now) => n = now,
+        }
+    }
     if let Some(wv) = app.get_webview(&super::label_of(id)) {
         let _ = tokio::time::timeout(IDENTIFY_TIMEOUT, agent(&wv, "unmark", json!({ "id": mark_id }))).await;
     }
@@ -805,7 +841,17 @@ async fn call_js(wv: &Webview, body: String, payload: String, isolated: bool) ->
     }
 }
 
+/// A picture of the page as the page draws itself. "agent wants to click" beside an element is
+/// AMark's, drawn while a card waits: it is taken out for the moment of the picture, so that it is
+/// neither captured as part of a source nor handed to the agent as what the page shows.
 pub(super) async fn screenshot_png(wv: &Webview) -> Result<Vec<u8>, BrowserError> {
+    let hold = if MARKS.load(Ordering::Relaxed) > 0 { hide_hints(wv).await } else { None };
+    let png = native_png(wv).await;
+    release_hints(wv, hold).await;
+    png
+}
+
+async fn native_png(wv: &Webview) -> Result<Vec<u8>, BrowserError> {
     let (tx, rx) = oneshot::channel();
     crate::snapshot::snapshot_webview_png(wv, move |r| {
         let _ = tx.send(r);

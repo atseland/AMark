@@ -1,7 +1,7 @@
 /**
  * MCP `propose_edit` / `list_decisions` and the CLI's `propose` (M5b). Registry entries are in
  * `src-tauri/src/mcp/registry.rs`. Proposing never touches the file; approval is the user's click
- * in the Review drawer (the proposals UI service), which nothing in this folder imports.
+ * in the review margin (the proposals UI service), which nothing in this folder imports.
  */
 import { useDocuments } from "../stores/documents";
 import { proposalsIpc } from "../features/proposals/ipc";
@@ -34,6 +34,8 @@ async function submit(args: Args, author: string): Promise<{ message: string; cr
   for (const k of ["reason", "old_string", "new_string", "replace_all", "start_line", "end_line", "new_text", "content", "sources", "citations", "resubmit"]) {
     if (args[k] !== undefined && args[k] !== null) forward[k] = args[k];
   }
+  // The turn of AMark's own chat, set by the MCP server (a client cannot send it).
+  if (typeof args._turn === "string") forward.turn = args._turn;
   // The editor's text is the base of an edit (unsaved typing included).
   if (open) forward.current_text = open.text;
   let r;

@@ -22,3 +22,10 @@ export function toEditor(text: string): string {
 export function fromEditor(text: string, eol: Eol): string {
   return eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
 }
+
+/** The offset in the document's own text of the offset `at` in what CodeMirror holds. */
+export function documentOffset(text: string, at: number): number {
+  let i = 0;
+  for (let held = 0; held < at && i < text.length; held++) i += text[i] === "\r" && text[i + 1] === "\n" ? 2 : 1;
+  return i;
+}

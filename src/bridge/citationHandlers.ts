@@ -11,6 +11,7 @@ import { errorMessage } from "../lib/ipc";
 import { flushEditors, getEditor } from "../features/editor/formatCommands";
 import { frontMatterHead } from "../features/policy/store";
 import { insertCitation, type InsertResult, type Place } from "../features/sources/citations";
+import { accessDate } from "../features/sources/context";
 import { sourcesIpc, type Source } from "../features/sources/ipc";
 import { ensureStatuses, STATUS_TEXT, statusOf, useSources } from "../features/sources/status";
 import type { Lane } from "../features/review/lanes";
@@ -20,6 +21,8 @@ import { docTitle, useDocuments, type Doc } from "../stores/documents";
 import { ensureDoc, NO_CTX, str, type Args, type Handler } from "./handlers";
 import { gateWrite, proposeText } from "./policyGate";
 import { assertAgentMayWrite } from "./scope";
+
+export { accessDate };
 
 function required(args: Args, key: string): string {
   const v = str(args, key);
@@ -58,14 +61,6 @@ async function checkedSource(id: string, quote: string): Promise<Source> {
     );
   }
   return source;
-}
-
-/** The local calendar day of the capture: when the page was accessed. */
-export function accessDate(iso: string, now: Date = new Date()): string {
-  const parsed = new Date(iso);
-  const d = Number.isNaN(parsed.getTime()) ? now : parsed;
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
 function hostOf(url: string): string {
@@ -138,15 +133,16 @@ const add_citation: Handler = async (args, ctx = NO_CTX) => {
     if (gate === "propose") {
       if (d.kind !== "file" || !d.path) throw new Error("Only saved files can be in propose mode.");
       const excerpt = quote.length > 80 ? `${quote.slice(0, 80).trimEnd()}…` : quote;
-      const proposed = proposeText(d as Doc & { path: string }, r.text, reason || `Cite ${source.title.trim() || hostOf(url)}: “${excerpt}”`, { sources: [url], citations: [{ source_id: sourceId, quote }] });
+      const proposed = proposeText(d as Doc & { path: string }, r.text, reason || `Cite ${source.title.trim() || hostOf(url)}: “${excerpt}”`, { sources: [url], citations: [{ source_id: sourceId, quote }], turn: str(args, "_turn") });
       return { proposed: proposed.then((message) => `${message} ${named} (${where}). To add several citations to this file at once, put them in one propose_edit with citations: separate proposals that each add a footnote at the end would conflict.`) };
     }
-    const editId = reason && d.path ? newEditId() : null;
-    applyNow(d, r, editId ? `a:${editId}` : "agent");
+    // Every edit has its own id, with a reason or without (round 3, item 5).
+    const editId = newEditId();
+    applyNow(d, r, `a:${editId}`);
     return { d, editId, message: `Added to ${d.path ?? `draft:${d.id}`}: ${where}. ${named}` };
   });
   if ("proposed" in written) return written.proposed;
-  if (written.editId && reason && written.d.path) await recordAgentReason(written.d.path, written.editId, reason);
+  if (written.d.path && (reason || str(args, "_turn"))) await recordAgentReason(written.d.path, written.editId, reason ?? "", str(args, "_turn"));
   return written.message;
 };
 

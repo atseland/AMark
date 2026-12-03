@@ -1,17 +1,17 @@
 /**
- * Badges on the panel toggle buttons (sidebar, drawer, browser, chat). Features fill them:
+ * Badges on the panel switches (margin, chat …). Features fill them:
  *
- *   usePanelBadges.getState().set("drawer", { count: 3, label: "3 changes to review" });
+ *   usePanelBadges.getState().set("margin", { count: 3, label: "3 changes to review" });
  *   usePanelBadges.getState().set("chat", { waiting: true });
  *   usePanelBadges.getState().set("chat", { waiting: false });   // only that field
- *   usePanelBadges.getState().clear("drawer");
+ *   usePanelBadges.getState().clear("margin");
  *
  * `set` merges into the panel's badge, so independent sources can own `count` and `waiting`.
  * `waiting` shows the "Waiting for you" mark (with the count, if any); a count alone shows a number.
  * `label` is what the tooltip and screen readers say; without it a sentence is made up.
  */
 import { create } from "zustand";
-import type { PanelId } from "./panelFit";
+import type { PanelId } from "./layout";
 
 export interface PanelBadge {
   count?: number;

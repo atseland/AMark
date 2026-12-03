@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A15 Browser rows: find, sign-in, downloads, notices</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="seg" aria-label="Panels"><button aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button><button class="on">Margin 2</button><button class="on">Web</button><button>Chat</button></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<div class="center">
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context.</p>
+<h2>Requirements</h2>
+<ul>
+<li>Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li><del>Agents should try to keep context small.</del> <ins class="ag">Agents MUST keep loaded specs under 40k tokens and list the files they dropped.</ins><span class="tag ag">A1</span></li>
+<li>Chunks are 800 tokens with 100 overlap<ins class="ag">, counted with the active model's tokenizer</ins><span class="tag ag">A2</span>.</li>
+</ul>
+<h2>Precedence</h2>
+<p>When two specs disagree, the newer one wins.</p>
+</article>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<span class="mut" style="white-space: nowrap">Working…</span>
+<input type="text" aria-label="Message to agent" placeholder="Follow-up (Enter queues it)">
+<button class="b p"><svg class="i" viewBox="0 0 16 16"><path d="M4 4h8v8H4z"/></svg>Stop</button>
+</div>
+</div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed to markers">
+<button style="margin-top: 150px"><span class="tag ag">A1</span></button>
+<button><span class="tag ag">A2</span></button>
+</aside>
+<aside class="pane" aria-label="Browser">
+<div class="hd" style="padding: 5px 8px">
+<button class="tab on mono">1 Retrieval suite <span class="st">acting</span></button>
+<button class="tab mono">2 acme/indexer <span class="st"><svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg>failed</span></button>
+<button class="b ic q" aria-label="New tab">+</button>
+<span class="sp"></span>
+<button class="b ic" aria-label="Close browser"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="hd">
+<button class="b ic" aria-label="Back"><svg class="i" viewBox="0 0 16 16"><path d="M10 4l-4 4 4 4"/></svg></button>
+<button class="b ic" aria-label="Reload"><svg class="i" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-2-4M13 2v3h-3"/></svg></button>
+<span class="url">evals.acme.dev/suites/retrieval</span>
+<button class="b">Capture</button>
+<button class="chip err" aria-expanded="true">2 notices</button>
+</div>
+<div class="hd">
+<svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg>
+<span style="flex: 1; min-width: 0"><b>Refused in this tab</b><br>Popup blocked · Camera request denied</span>
+<button class="b ic" aria-label="Close notices"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="hd">
+<svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>
+<span>Captured as source <span class="tag">[3]</span></span>
+<span class="sp"></span><a href="#doc">View</a>
+<button class="b ic q" aria-label="Dismiss"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="hd" style="flex-wrap: wrap">
+<span style="flex: 1 0 100%"><b>evals.acme.dev asks you to sign in.</b> <span class="mut">Type here yourself; the agent never sees this.</span></span>
+<span class="url" style="color: var(--muted)">User name</span>
+<span class="url" style="color: var(--muted)">Password</span>
+<button class="b p">Sign in</button><button class="b">Cancel</button>
+</div>
+<div class="hd" style="flex-wrap: wrap">
+<span style="flex: 1 0 100%"><b>Download results.csv?</b> <span class="mut">From evals.acme.dev · started by the agent</span></span>
+<button class="b p">Save</button><button class="b">Cancel</button>
+<span class="sp"></span><span class="mut">1 earlier download</span>
+</div>
+<div class="hd">
+<svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg>
+<span class="url" style="flex: 0 0 180px">pass rate</span><span class="h">1 of 2</span>
+<button class="b ic" aria-label="Previous match"><svg class="i" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></button>
+<button class="b ic" aria-label="Next match"><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<span class="sp"></span>
+<button class="b ic" aria-label="Close find"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="webpage">
+<div class="mut mono" style="font-size: 11.5px">Acme evals · a made-up page for this mockup</div>
+<h3>Retrieval suite</h3>
+<p style="margin: 0"><mark class="hl">Pass rate</mark> by loaded context size, latest run.</p>
+<table>
+<tr><th>Context</th><th>Pass rate</th></tr>
+<tr><td>20k tokens</td><td>[RATE]</td></tr>
+<tr><td>40k tokens</td><td>[RATE]</td></tr>
+</table>
+</div>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (policy.toml)</span><span class="sp"></span><span>Agent: working</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -32,7 +32,7 @@ export function PolicyBanner({ doc }: { doc: Doc }) {
   const file = info.policy_file;
   const itself = doc.path === file;
   return (
-    <div role="alert" className="mx-3 mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border border-danger bg-danger/10 px-3 py-2 text-[12.5px]" data-testid="policy-banner">
+    <div role="alert" className="mx-3 mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border border-danger bg-bg px-3 py-2 text-[12.5px]" data-testid="policy-banner">
       <div className="min-w-0 flex-1 basis-64">
         <div className="font-medium text-danger">The agent policy file is broken</div>
         <div className="text-fg" data-testid="policy-effect">

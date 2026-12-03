@@ -54,6 +54,10 @@ pub struct TestHost {
     events: mpsc::UnboundedSender<(String, Value)>,
     pub browser: Mutex<FakeBrowser>,
     pub bridged: Mutex<Vec<Value>>,
+    /// The chats (session ids) whose turn ended, in order (`AppHost::turn_ended`).
+    pub turns_ended: Mutex<Vec<String>>,
+    /// For each browser call and tab use, the chat it was made for (`by`).
+    pub browser_by: Mutex<Vec<Option<String>>>,
 }
 
 impl AppHost for TestHost {
@@ -106,7 +110,7 @@ impl AppHost for TestHost {
         Box::pin(async move { identity })
     }
 
-    fn mark<'a>(&'a self, _tab: u32, _ref: &'a str, _mark_id: &'a str) -> BoxFuture<'a, bool> {
+    fn mark<'a>(&'a self, _tab: u32, _ref: &'a str, _mark_id: &'a str, _action: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { true })
     }
 
@@ -114,8 +118,13 @@ impl AppHost for TestHost {
         Box::pin(async {})
     }
 
-    fn agent_uses(&self, _tab: u32, _what: AgentUse) -> Box<dyn Any + Send> {
+    fn agent_uses(&self, _tab: u32, _what: AgentUse, by: Option<&str>) -> Box<dyn Any + Send> {
+        self.browser_by.lock_safe().push(by.map(str::to_owned));
         Box::new(())
+    }
+
+    fn turn_ended(&self, session: &str) {
+        self.turns_ended.lock_safe().push(session.to_owned());
     }
 
     fn visited_origins(&self) -> HashSet<String> {
@@ -128,7 +137,8 @@ impl AppHost for TestHost {
         }
     }
 
-    fn run_browser(&self, tab: Option<u32>, op: BrowserOp) -> BoxFuture<'_, Result<Value, BrowserError>> {
+    fn run_browser<'a>(&'a self, tab: Option<u32>, op: BrowserOp, by: Option<&'a str>) -> BoxFuture<'a, Result<Value, BrowserError>> {
+        self.browser_by.lock_safe().push(by.map(str::to_owned));
         let mut browser = self.browser.lock_safe();
         let op = serde_json::to_value(&op).unwrap_or_default();
         browser.ran.push(json!({"tab": tab.unwrap_or(1), "op": op}));
@@ -152,7 +162,8 @@ impl AppHost for TestHost {
         Box::pin(async move { Ok(answer) })
     }
 
-    fn capture_source(&self, _tab: Option<u32>, _may_read: MayRead) -> BoxFuture<'_, Outcome> {
+    fn capture_source<'a>(&'a self, _tab: Option<u32>, _may_read: MayRead, by: Option<&'a str>) -> BoxFuture<'a, Outcome> {
+        self.browser_by.lock_safe().push(by.map(str::to_owned));
         self.browser.lock_safe().ran.push(json!({"op": "capture"}));
         Box::pin(async { Ok(json!({"id": "src_0000000000000000"})) })
     }
@@ -222,6 +233,8 @@ impl World {
             events: tx,
             browser: Mutex::default(),
             bridged: Mutex::default(),
+            turns_ended: Default::default(),
+            browser_by: Default::default(),
         });
         let host: Host = test.clone();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

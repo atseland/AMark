@@ -1,7 +1,7 @@
 import { ipc } from "../lib/ipc";
 import { useDocuments } from "../stores/documents";
 import { useFolder } from "../stores/folder";
-import { useLayout, type LayoutState } from "../stores/layout";
+import { savedLayout, useLayout, type LayoutState } from "../stores/layout";
 
 export interface SavedWorkspace {
   version: 1;
@@ -18,16 +18,7 @@ export function snapshotWorkspace(): SavedWorkspace {
   return {
     version: 1,
     folder: useFolder.getState().folder,
-    layout: {
-      sidebar: l.sidebar,
-      browser: l.browser,
-      chat: l.chat,
-      drawer: l.drawer,
-      sidebarTab: l.sidebarTab,
-      drawerTab: l.drawerTab,
-      editor: l.editor,
-      held: l.held,
-    },
+    layout: savedLayout(l),
     tabs: docs.map((d) =>
       d.kind === "file" ? { kind: "file", path: d.path ?? "", view: d.view, ...(d.openedBy === "agent" ? { agent: true as const } : {}) } : { kind: "draft", id: d.id, view: d.view },
     ),

@@ -19,7 +19,7 @@ function lineAround(text: string, from: number, to: number): Range {
 }
 
 /** The offset in `next` of offset `at` of `prev`. */
-function moved(prev: string, next: string, at: number): number {
+export function moved(prev: string, next: string, at: number): number {
   let shift = 0;
   for (const h of diffText(prev, next)) {
     if (h.aTo <= at) shift = h.bTo - h.aTo;

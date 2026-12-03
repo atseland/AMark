@@ -16,7 +16,7 @@ vi.mock("../../stores/folder", () => ({ useFolder: Object.assign((f: (s: { folde
 vi.mock("../editor/formatCommands", () => ({ getEditor: () => undefined }));
 
 const { useChat } = await import("./store");
-const { activeAgent, agentChoices, CLAUDE, modelLabel, SHOW_PLANNED } = await import("./agents");
+const { activeAgent, agentChoices, CLAUDE, SHOW_PLANNED } = await import("./agents");
 const { agentTrouble } = await import("./AgentPicker");
 const { NewChatButton } = await import("./ChatPanel");
 const { CliBanner } = await import("./CliBanner");
@@ -173,13 +173,11 @@ describe("Codex", () => {
 
 describe("the agent's name", () => {
   it("leaves Claude's wording as it was", () => {
-    expect(modelLabel(CLAUDE, "Default (Opus 5.5)")).toBe("Default (Opus 5.5)");
     expect(friendlyError("API Error: 529 overloaded").message).toBe("Claude is overloaded right now. Try again in a moment.");
     expect(friendlyError("authentication_error").message).toBe("Claude Code could not sign in. Run `claude auth login` in a terminal, then try again.");
   });
 
   it("names another agent where Claude was named", () => {
-    expect(modelLabel(OTHER, "Default")).toBe("Codex: Default");
     expect(friendlyError("API Error: 529 overloaded", OTHER).message).toContain("Codex is overloaded");
     expect(friendlyError("not logged in", OTHER).message).toContain("`codex login`");
     expect(agentTrouble(OTHER, { ...found, loggedIn: false })).toContain("codex login");

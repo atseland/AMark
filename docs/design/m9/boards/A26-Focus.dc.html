@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A21 Focus and typewriter mode</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb" style="background: var(--surface); border-bottom-color: transparent">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<span class="mono mut">retrieval.md · saved</span>
+<span class="sp"></span>
+<button class="chip wait"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8M4 14h8M5 2c0 4 6 4 6 12M11 2c0 4-6 4-6 12"/></svg>Waiting for you 8:12</button>
+<button class="chip"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>2</button>
+<button class="b">Leave focus<kbd>F8</kbd></button>
+</header>
+<div class="body">
+<div class="center">
+<main class="docwrap" id="doc" style="display: flex; align-items: center">
+<article class="page" style="padding: 0">
+<p style="color: var(--muted)">Rules for how agents fetch project context.</p>
+<h2 style="color: var(--muted)">Requirements</h2>
+<ul>
+<li style="color: var(--muted)">Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li>Agents MUST keep loaded specs under 40k tokens and list the files they dropped<span style="border-left: 2px solid var(--accent); margin-left: 1px"> </span></li>
+<li style="color: var(--muted)">Chunks are 800 tokens with 100 overlap.</li>
+</ul>
+<h2 style="color: var(--muted)">Precedence</h2>
+<p style="color: var(--muted)">When two specs disagree, the newer one wins.</p>
+</article>
+</main>
+</div>
+</div>
+<footer class="sb" style="background: var(--surface); border-top-color: transparent"><span>Focus mode (F8) · typewriter on (F9): the line you write stays in the middle</span><span class="sp"></span><span>Agent: working · 1 request</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 /**
  * The citations of the open documents (M5c), re-read a moment after each edit (longer for large
- * documents), and their statuses kept up to date. The editor marks, the Sources tab and the badge
+ * documents), and their statuses kept up to date. The editor marks, the Sources pane and the badge
  * read from here.
  */
 import { create } from "zustand";

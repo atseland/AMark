@@ -15,19 +15,19 @@ function signals(focused: boolean) {
 describe("waiting for you", () => {
   beforeEach(() => usePanelBadges.setState({ badges: {} }));
 
-  it("counts waiting badges and the drawer's count, not other counts", () => {
+  it("counts waiting badges and the margin's count, not other counts", () => {
     expect(waitingWeight({ browser: { count: 3 }, chat: { waiting: true } })).toBe(1);
-    expect(waitingWeight({ drawer: { count: 2 }, chat: { waiting: true, count: 2 } })).toBe(4);
+    expect(waitingWeight({ margin: { count: 2 }, chat: { waiting: true, count: 2 } })).toBe(4);
   });
 
   it("says so in the window title and asks for attention only when AMark is not frontmost", async () => {
     const away = signals(false);
     const stop = followBadges(away);
-    usePanelBadges.getState().set("drawer", { count: 1 });
+    usePanelBadges.getState().set("margin", { count: 1 });
     await tick();
     expect(away.setTitle).toHaveBeenLastCalledWith(WAITING_TITLE);
     expect(away.requestAttention).toHaveBeenLastCalledWith(true);
-    usePanelBadges.getState().clear("drawer");
+    usePanelBadges.getState().clear("margin");
     await tick();
     expect(away.setTitle).toHaveBeenLastCalledWith(TITLE);
     expect(away.requestAttention).toHaveBeenLastCalledWith(false);

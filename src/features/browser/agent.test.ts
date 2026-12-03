@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SRC = readFileSync(resolve(process.cwd(), "src-tauri/src/browser/agent.js"), "utf8");
 
@@ -505,14 +505,255 @@ describe("what an approval is bound to (review A2, A3)", () => {
     let cancelled = 0;
     const calls: Array<{ iterations?: number }> = [];
     b.animate = ((_: unknown, o: { iterations?: number }) => (calls.push(o), { cancel: () => void cancelled++ })) as unknown as typeof b.animate;
-    const before = document.documentElement.outerHTML;
-    expect((await a.run("mark", { ref, id: "x" })).value).toEqual({ marked: true });
+    const before = document.body.outerHTML;
+    expect((await a.run("mark", { ref, id: "x", action: "click" })).value).toEqual({ marked: true });
     expect(calls[0]!.iterations).toBe(Infinity);
-    expect(document.documentElement.outerHTML).toBe(before);
+    // The page's body is untouched; the label hangs beside it.
+    expect(document.body.outerHTML).toBe(before);
+    expect(document.querySelectorAll("[data-amark-hint]")).toHaveLength(1);
     await a.run("unmark", { id: "x" });
     expect(cancelled).toBe(1);
+    expect(document.querySelectorAll("[data-amark-hint]")).toHaveLength(0);
     await a.run("unmark", { id: "x" });
     expect(cancelled).toBe(1);
+  });
+});
+
+describe("the label beside a marked element", () => {
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  const attach = HTMLElement.prototype.attachShadow;
+  let shadows: ShadowRoot[] = [];
+  let reduce = false;
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => "" }) as DOMRect;
+  let target = rect(40, 100, 120, 30);
+  /** How far the page has pushed the label from where its own style puts it (a transform on the root). */
+  let pushed = 0;
+
+  beforeEach(() => {
+    pushed = 0;
+    shadows = [];
+    reduce = false;
+    target = rect(40, 100, 120, 30);
+    window.matchMedia = ((q: string) => ({ get matches() { return reduce && q.includes("reduce"); }, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+    HTMLElement.prototype.attachShadow = function (init) {
+      expect(init.mode).toBe("closed");
+      const root = attach.call(this, init);
+      shadows.push(root);
+      return root;
+    };
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      // The label stands where its own style puts it, as a fixed element does.
+      if (this.hasAttribute("data-amark-hint")) return rect((parseInt(this.style.left) || 0) + pushed, parseInt(this.style.top) || 0, 150, 18);
+      return this.id === "b" ? target : rect(0, 0, 0, 0);
+    };
+  });
+  afterEach(() => {
+    document.querySelectorAll("[data-amark-hint]").forEach((h) => h.remove());
+    HTMLElement.prototype.getBoundingClientRect = real;
+    HTMLElement.prototype.attachShadow = attach;
+    delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+  });
+
+  async function marked(action: string) {
+    const a = install(`<button id="b">Go</button>`);
+    const b = document.getElementById("b")!;
+    const calls: Array<{ frames: unknown[]; options: { iterations?: number; duration?: number; fill?: string } }> = [];
+    b.animate = ((frames: unknown[], options: { iterations?: number }) => (calls.push({ frames, options }), { cancel: () => undefined })) as unknown as typeof b.animate;
+    const ref = refOf((await snap(a)).tree, "Go");
+    await a.run("mark", { ref, id: "x", action });
+    const host = document.querySelector<HTMLElement>("[data-amark-hint]")!;
+    return { a, host, calls, words: shadows.at(-1)!.textContent };
+  }
+
+  it("says what the agent wants, takes no clicks and is no part of what the agent reads", async () => {
+    const { a, host, words } = await marked("click");
+    expect(words).toBe("agent wants to click");
+    expect(host.style.getPropertyValue("pointer-events")).toBe("none");
+    expect(host.getAttribute("aria-hidden")).toBe("true");
+    expect(host.shadowRoot).toBeNull();
+    expect(host.textContent).toBe("");
+    expect((await snap(a)).tree).not.toContain("agent wants");
+    expect(host.parentElement).toBe(document.documentElement);
+    await a.run("unmark", { id: "x" });
+  });
+
+  it("writes only its own words into the page, whatever it is told", async () => {
+    for (const [action, words] of [["type", "agent wants to type"], ["select", "agent wants to choose"], ["press", "agent wants to press a key"], ["<img src=x>", "agent wants to use this"]] as const) {
+      const made = await marked(action);
+      expect(made.words).toBe(words);
+      await made.a.run("unmark", { id: "x" });
+    }
+  });
+
+  it("stands beside the element and never over it, and gives way when there is no room", async () => {
+    const at = async (r: DOMRect) => {
+      target = r;
+      const { a, host } = await marked("click");
+      const spot = host.style.getPropertyValue("display") === "none" ? null : { x: parseInt(host.style.left), y: parseInt(host.style.top) };
+      await a.run("unmark", { id: "x" });
+      return spot;
+    };
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    for (const r of [rect(40, 100, 120, 30), rect(w - 130, 100, 120, 30), rect(w - 130, h - 40, 120, 30)]) {
+      const spot = (await at(r))!;
+      const apart = spot.x >= r.right || spot.x + 150 <= r.left || spot.y >= r.bottom || spot.y + 18 <= r.top;
+      expect(apart, JSON.stringify([r.left, r.top, spot])).toBe(true);
+      expect(spot.x >= 0 && spot.y >= 0 && spot.x + 150 <= w && spot.y + 18 <= h).toBe(true);
+    }
+    // An element that fills the view, and one that is not in it.
+    expect(await at(rect(0, 0, w, h))).toBeNull();
+    expect(await at(rect(40, h + 200, 120, 30))).toBeNull();
+  });
+
+  // Security review L4.
+  const again = () => window.dispatchEvent(new Event("resize"));
+  const hint = () => document.querySelector<HTMLElement>("[data-amark-hint]");
+
+  it("writes its whole style anew when the page has laid hands on it", async () => {
+    const { a, host } = await marked("click");
+    const own = host.getAttribute("style")!;
+    const [x, y] = [host.style.left, host.style.top];
+    // The page moves it over another button, makes it take clicks, and adds a property of its own.
+    host.style.setProperty("left", "500px", "important");
+    host.style.setProperty("pointer-events", "auto", "important");
+    host.style.setProperty("opacity", "0.01");
+    host.removeAttribute("aria-hidden");
+    again();
+    expect(host.getAttribute("style")).toBe(own);
+    expect([host.style.left, host.style.top]).toEqual([x, y]);
+    expect(host.style.getPropertyValue("opacity")).not.toBe("0.01");
+    expect(host.getAttribute("aria-hidden")).toBe("true");
+    expect(hint()).toBe(host);
+    await a.run("unmark", { id: "x" });
+  });
+
+  it("goes away when it does not stand where AMark put it, or was put elsewhere in the page", async () => {
+    const one = await marked("click");
+    expect(hint()).not.toBeNull();
+    pushed = 240; // `html { transform: translateX(240px) }`: its own style no longer says where it is
+    again();
+    expect(hint()).toBeNull();
+    // The outline's end is still the card's to call.
+    expect((await one.a.run("unmark", { id: "x" })).ok).toBe(true);
+
+    pushed = 0;
+    const two = await marked("click");
+    document.body.appendChild(two.host);
+    again();
+    expect(hint()).toBeNull();
+    await two.a.run("unmark", { id: "x" });
+  });
+
+  it("is never drawn over the element, even where the page makes room for nothing else", async () => {
+    const { a, host } = await marked("click");
+    // The element grows under the label between two looks.
+    target = rect(40, 90, 400, 60);
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.hasAttribute("data-amark-hint")) return rect(60, 100, 150, 18);
+      return this.id === "b" ? target : rect(0, 0, 0, 0);
+    };
+    again();
+    expect(hint()).toBeNull();
+    expect(host.isConnected).toBe(false);
+    await a.run("unmark", { id: "x" });
+  });
+
+  it("stays out of a picture of the page, and comes back after it", async () => {
+    const { a, host } = await marked("click");
+    expect(host.style.getPropertyValue("display")).toBe("block");
+    expect((await a.run("hints", { show: false })).value).toEqual({ labels: 1, hold: expect.any(Number) });
+    expect(host.style.getPropertyValue("display")).toBe("none");
+    // Its own timer does not bring it back in the middle of the picture.
+    again();
+    expect(host.style.getPropertyValue("display")).toBe("none");
+    await a.run("hints", { show: true });
+    expect(host.style.getPropertyValue("display")).toBe("block");
+    await a.run("unmark", { id: "x" });
+    expect((await a.run("hints", { show: true })).value).toEqual({ labels: 0 });
+  });
+
+  it("round 2, 10: two pictures taken at once: the labels come back only after the last is done", async () => {
+    const { a, host } = await marked("click");
+    await a.run("hints", { show: false });
+    await a.run("hints", { show: false });
+    await a.run("hints", { show: true });
+    again();
+    expect(host.style.getPropertyValue("display")).toBe("none");
+    await a.run("hints", { show: true });
+    expect(host.style.getPropertyValue("display")).toBe("block");
+    // More "done" than pictures does not hide anything later.
+    await a.run("hints", { show: true });
+    await a.run("hints", { show: false });
+    await a.run("hints", { show: true });
+    expect(host.style.getPropertyValue("display")).toBe("block");
+    await a.run("unmark", { id: "x" });
+  });
+
+  it("final re-check, 10: a picture that finishes after its hold ran out releases only itself", async () => {
+    vi.useFakeTimers();
+    try {
+      const { a, host } = await marked("click");
+      const first = (await a.run("hints", { show: false })).value.hold as number;
+      // The first picture takes longer than its 3 s: its hold ends by itself, and a second begins.
+      await vi.advanceTimersByTimeAsync(3001);
+      const second = (await a.run("hints", { show: false })).value.hold as number;
+      expect(host.style.getPropertyValue("display")).toBe("none");
+      // The first now says it is done: the second is still being taken.
+      await a.run("hints", { show: true, hold: first });
+      again();
+      expect(host.style.getPropertyValue("display")).toBe("none");
+      await a.run("hints", { show: true, hold: second });
+      expect(host.style.getPropertyValue("display")).toBe("block");
+      await a.run("unmark", { id: "x" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts what the page does to the label as the page's change, and what AMark does to it as none", async () => {
+    const mutated = async (a: Agent) => (await a.run("probe")).value.mutated as boolean;
+    const { a, host } = await marked("click");
+    await a.run("preparePress", { key: "a" });
+    // AMark's own: the label moves with the element, hides for a picture, goes with the card.
+    target = rect(40, 300, 120, 30);
+    again();
+    await a.run("hints", { show: false });
+    await a.run("hints", { show: true });
+    expect(await mutated(a)).toBe(false);
+    await a.run("unmark", { id: "x" });
+    expect(await mutated(a)).toBe(false);
+
+    // The page's: it restyles the label, or takes it out.
+    const b = await marked("click");
+    await b.a.run("preparePress", { key: "a" });
+    b.host.style.setProperty("top", "0px", "important");
+    expect(await mutated(b.a)).toBe(true);
+    await b.a.run("preparePress", { key: "a" });
+    expect(await mutated(b.a)).toBe(false);
+    b.host.remove();
+    again();
+    expect(await mutated(b.a)).toBe(true);
+    await b.a.run("unmark", { id: "x" });
+    expect(host.isConnected).toBe(false);
+  });
+
+  it("holds the outline still and lets no flash fade with Reduce motion", async () => {
+    const moving = await marked("click");
+    expect(moving.calls[0]!.options.iterations).toBe(Infinity);
+    await moving.a.run("unmark", { id: "x" });
+    reduce = true;
+    const { a, calls } = await marked("click");
+    expect(calls[0]!.options).toEqual({ duration: 1, fill: "forwards" });
+    expect(calls[0]!.frames[0]).toBe(calls[0]!.frames[1]);
+    const ref = refOf((await snap(a)).tree, "Go");
+    await a.run("click", { ref });
+    const flashed = calls.length;
+    await a.run("flash", { ref });
+    const frames = calls[flashed]!.frames;
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toBe(frames[1]);
+    await a.run("unmark", { id: "x" });
   });
 });
 

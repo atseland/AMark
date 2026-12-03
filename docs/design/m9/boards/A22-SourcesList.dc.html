@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A17 Sources list and footnotes</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="seg" aria-label="Panels"><button aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button><button class="on">Margin 3</button><button class="on">Web</button><button>Chat</button></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<div class="center">
+<main class="docwrap" id="doc">
+<article class="page">
+<h2 style="margin-top: 0">Precedence</h2>
+<p>When two specs disagree, the more specific path wins. <span class="tag">[1] verified</span></p>
+<p>Chunks are 800 tokens with 100 overlap. <span class="tag er">[2] missing</span></p>
+<p>The retrieval suite runs on every change to this file. <span class="tag cur">[3] changed</span></p>
+<p>Agents load the root spec first. <span class="tag er">[4] gone</span></p>
+<h2>Open questions</h2>
+<ul><li>Who approves changes to this file: the owner, or any reviewer?</li></ul>
+<hr style="border: 0; border-top: 1px solid var(--line); margin: 20px 0 10px">
+<div style="font-size: 12.5px; display: flex; flex-direction: column; gap: 6px">
+<div><svg class="i" viewBox="0 0 16 16" style="vertical-align: -3px"><path d="M3 8l3 3 7-7"/></svg> [1] Engineering handbook: Spec precedence, accessed 2026-12-03: “When two specs disagree, the more specific path wins.”</div>
+<div><svg class="i" viewBox="0 0 16 16" style="vertical-align: -3px"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg> [2] No source yet.</div>
+<div><svg class="i" viewBox="0 0 16 16" style="vertical-align: -3px"><path d="M13 8a5 5 0 1 1-2-4M13 2v3h-3"/></svg> [3] Acme evals: Retrieval suite, accessed 2026-12-01: “Runs on every change to specs/retrieval.md.”</div>
+<div><svg class="i" viewBox="0 0 16 16" style="vertical-align: -3px"><path d="M4 4l8 8M12 4l-8 8"/></svg> [4] acme/indexer README, accessed 2026-11-20: “The root spec is loaded first.”</div>
+</div>
+</article>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<input type="text" aria-label="Message to agent" placeholder="Message the agent">
+<button class="b p">Send</button>
+</div>
+</div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed">
+<button aria-label="Changes: 0"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>0</button>
+<button aria-label="Comments: 3"><svg class="i" viewBox="0 0 16 16"><path d="M3 3h10v7H8l-3 3v-3H3z"/></svg>3</button>
+</aside>
+<aside class="pane" aria-label="Sources" style="background: var(--bg)">
+<div class="hd">
+<span class="seg"><button>Chat</button><button>Web</button><button class="on">Sources</button></span>
+<span class="sp"></span>
+<span class="mut">4 citations · 2 need attention</span>
+<button class="b">Re-check all</button>
+<button class="b ic" aria-label="Close pane"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="feed">
+<section class="card">
+<div class="row"><span class="tag">[1]</span><span class="h">Engineering handbook: Spec precedence</span><span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>verified</div>
+<div class="mono mut">handbook.acme.dev/specs · captured 08:10</div>
+<div class="row"><a href="#doc">View source</a><a href="#doc">Re-check</a></div>
+</section>
+<section class="card" style="border-color: var(--err)">
+<div class="row"><span class="tag er">[2]</span><span class="h">No source</span><span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg>missing</div>
+<div>“Chunks are 800 tokens with 100 overlap.”</div>
+<div class="row"><button class="b">Ask agent to find a source</button><button class="b">Pick a captured page</button><a href="#doc">Remove citation</a></div>
+</section>
+<section class="card on">
+<div class="row"><span class="tag">[3]</span><span class="h">Acme evals: Retrieval suite</span><span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-2-4M13 2v3h-3"/></svg>changed</div>
+<div class="mono mut">evals.acme.dev/suites/retrieval · captured 1 Dec</div>
+<div>The quote is in your captured copy, but the live page no longer has it.</div>
+<div class="row"><button class="b p">Compare copy and live page</button><button class="b">Capture again</button></div>
+</section>
+<section class="card" style="border-color: var(--err)">
+<div class="row"><span class="tag er">[4]</span><span class="h">acme/indexer README</span><span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>gone</div>
+<div class="mono mut">github.com/acme/indexer · captured 20 Nov</div>
+<div>The page can't be reached. Your captured copy is kept.</div>
+<div class="row"><a href="#doc">View captured copy</a><a href="#doc">Re-check</a></div>
+</section>
+<div class="row h mut" style="margin-top: 6px">Captured pages, not cited (1)</div>
+<section class="card">
+<div class="row"><span class="h">Acme evals: Thresholds</span><span class="sp"></span><a href="#doc">View</a><a href="#doc">Delete</a></div>
+<div class="mono mut">evals.acme.dev/thresholds · captured 08:20 by the agent</div>
+</section>
+</div>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (policy.toml)</span><span class="sp"></span><span>Sources: 1 verified · 1 missing · 1 changed · 1 gone</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

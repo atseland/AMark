@@ -45,7 +45,7 @@ export const git_status: Handler = async (args) => {
   let baseName: string | null = null;
   if (base) {
     baseName = repo.base_branch ?? (await gitIpc.settingsGet(repo.root)).guessed_base_branch;
-    if (!baseName) throw new Error("This repository has no base branch (main, master or develop) to compare with; the user can set one in the Review tab.");
+    if (!baseName) throw new Error("This repository has no base branch (main, master or develop) to compare with; the user can set one in the review margin.");
   }
   const st = await gitIpc.status(path, baseName);
   return {
@@ -108,7 +108,7 @@ export const git_blame: Handler = async (args) => {
 };
 
 /**
- * An agent's commit: the same Rust command as the drawer's button (only this file, the edit policy
+ * An agent's commit: the same Rust command as the Versions view's button (only this file, the edit policy
  * applies), and it never confirms over the user's other staged files.
  */
 export const git_commit: Handler = async (args, ctx = NO_CTX) => {

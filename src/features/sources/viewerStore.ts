@@ -1,6 +1,7 @@
 /** State of the source viewer, which takes the place of the page in the browser panel. */
 import { create } from "zustand";
 import { browserIpc, errorMessage } from "../../lib/ipc";
+import { useBrowser } from "../browser/store";
 import { useLayout } from "../../stores/layout";
 import { useUi } from "../../stores/ui";
 import { findMatches, validRange, type Range } from "./highlight";
@@ -37,6 +38,12 @@ export interface ViewerFind {
 interface ViewerState {
   /** What is shown; null while the viewer is closed. */
   request: ViewerRequest | null;
+  /** The captured copy stands in the page's place; "live": the page itself is on screen, in `liveTab`. */
+  mode: "copy" | "live";
+  /** The browser tab the viewer opened the live page in. */
+  liveTab: number | null;
+  /** That tab is on its way: the switch of tabs is the viewer's own. */
+  opening: boolean;
   /** Bumped by every `show`, also of the source already shown (focus and scroll again). */
   openToken: number;
   status: ViewerStatus;
@@ -50,7 +57,10 @@ interface ViewerState {
   /** `restoreFocus`: the user closed the viewer, so the keyboard goes back where it was. */
   close: (opts?: { restoreFocus?: boolean }) => void;
   runRecheck: () => Promise<void>;
+  /** "Live page": loads it in a tab of its own (once), and shows that tab. */
   openLive: () => Promise<void>;
+  /** Back to "Captured copy". */
+  showCopy: () => void;
   /** The source was changed or deleted. */
   refresh: () => Promise<void>;
   showFind: () => void;
@@ -75,8 +85,11 @@ export function livePageUrl(s: Pick<ViewerState, "request" | "source" | "text" |
   return liveUrl(s.source.final_url || s.source.url, quote);
 }
 
+const IN_COPY = { mode: "copy", liveTab: null, opening: false } as const;
+
 export const useSourceViewer = create<ViewerState>((set, get) => ({
   request: null,
+  ...IN_COPY,
   openToken: 0,
   status: "loading",
   source: null,
@@ -94,6 +107,7 @@ export const useSourceViewer = create<ViewerState>((set, get) => ({
     }
     set((s) => ({
       request: req,
+      ...IN_COPY,
       openToken: s.openToken + 1,
       status: "loading",
       source: null,
@@ -132,7 +146,7 @@ export const useSourceViewer = create<ViewerState>((set, get) => ({
   close: (opts) => {
     if (!get().request) return;
     shown++;
-    set({ request: null, source: null, text: "", quote: null, error: null, recheck: NO_RECHECK, find: NO_FIND });
+    set({ request: null, ...IN_COPY, source: null, text: "", quote: null, error: null, recheck: NO_RECHECK, find: NO_FIND });
     const back = returnFocus;
     returnFocus = null;
     if (opts?.restoreFocus && back?.isConnected) back.focus();
@@ -160,16 +174,57 @@ export const useSourceViewer = create<ViewerState>((set, get) => ({
 
   openLive: async () => {
     const url = livePageUrl(get());
-    if (!url) return;
+    if (!url || get().opening || get().mode === "live") return;
     const mine = shown;
+    const had = get().liveTab;
     try {
-      // The new tab becomes the active one, and the address goes to the active tab.
-      await browserIpc.tabNew();
-      await browserIpc.navigate(url);
-      if (mine === shown) get().close();
+      if (had !== null && useBrowser.getState().nav.tabs.some((t) => t.id === had)) {
+        set({ mode: "live", find: NO_FIND });
+        await browserIpc.tabActivate(had);
+        return;
+      }
+      set({ opening: true });
+      // Tab switches are not acted on while opening (the new tab coming forward is one): they are
+      // noted, and the bar is reconciled with them once the tab is there (round 2, 7).
+      const before = useBrowser.getState().nav.activeTab;
+      const seen = new Set<number | null>();
+      const stop = useBrowser.subscribe((st) => seen.add(st.nav.activeTab));
+      let tab: number | null = null;
+      try {
+        // The address goes to the tab made for it, by its id: which tab is active may have changed
+        // since (an agent can switch tabs), and the page must not load over another one.
+        tab = await browserIpc.tabNew();
+        if (mine !== shown) return;
+        set({ liveTab: tab, mode: "live", find: NO_FIND });
+        await browserIpc.navigate(url, tab);
+      } finally {
+        stop();
+      }
+      if (mine !== shown || get().liveTab !== tab) return;
+      // Another tab is in front: one that was switched to, or the new one came forward and was left.
+      // The bar belongs to the new tab, so it goes. (The active tab still being the one from before,
+      // without the new one ever seen, is the panel not having reported the new tab yet: the bar
+      // stays, and the next switch decides as usual.)
+      // Any switch counts, also one that came back to the tab from before (final re-check, 7).
+      const now = useBrowser.getState().nav.activeTab;
+      const switched = now !== before || [...seen].some((t) => t !== before);
+      if (now !== tab && switched) {
+        set({ opening: false });
+        get().close();
+      }
     } catch (e) {
+      if (mine === shown) set({ mode: "copy" });
       useUi.getState().notify(errorMessage(e), "error");
+    } finally {
+      if (mine === shown) set({ opening: false });
     }
+  },
+
+  showCopy: () => {
+    if (!get().request || get().mode === "copy") return;
+    set({ mode: "copy" });
+    // The page view is about to be hidden and must not keep the keyboard.
+    void browserIpc.focusMain().catch(() => undefined);
   },
 
   refresh: async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Crepe } from "@milkdown/crepe";
-import { editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core";
+import { editorViewCtx, remarkStringifyOptionsCtx, serializerCtx } from "@milkdown/kit/core";
 import { redoCommand, undoCommand } from "@milkdown/kit/plugin/history";
 import {
   createCodeBlockCommand,
@@ -16,16 +16,19 @@ import {
 import { toggleStrikethroughCommand } from "@milkdown/kit/preset/gfm";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
-import { callCommand, insert, replaceAll } from "@milkdown/kit/utils";
+import { callCommand, insert } from "@milkdown/kit/utils";
+import { replaceChanged } from "./replaceChanged";
 import { registerEditor, type EditorHandle, type FormatCommand } from "./formatCommands";
 import { configureMarkdown } from "./markdownOptions";
 import { FormattedSync } from "./formattedSync";
 import { codeBlockTheme } from "./highlight";
 import { pmCollapseToHead } from "./insertAtHead";
 import { historyTag } from "./historyTag";
+import { withOrigin } from "../review/origin";
 import { findPlugin, makePmFindAdapter } from "../find/pmFind";
 import { codeBlockConfig } from "@milkdown/kit/component/code-block";
 import { configureImageUpload } from "../images/pmImages";
+import { allowHostButtons } from "../images/pmAllowHost";
 import { makeImageProxy } from "../images/proxy";
 import { uploadImage } from "../images/insert";
 import { useImages } from "../images/store";
@@ -44,7 +47,11 @@ import { pmCaretAtPoint } from "./dropPoint";
 import { protectMarkers, unprotectMarkers } from "../comments/protect";
 import { chain, installFormattedReview, registerFormattedReview } from "../review/install";
 import { formattedLinkAt, formattedLinkTr } from "../links/formattedLink";
-import { addCommentButton } from "./selectionToolbar";
+import { installSelectionMenuKeys, selectionToolbarConfig } from "./selectionToolbar";
+import { installFollowKey } from "../links/keyFollow";
+
+/** A character no document holds (private use): marks the cursor while the Markdown is worked out. */
+const CURSOR = "\uE0C1";
 
 interface Props {
   docId: string;
@@ -59,6 +66,13 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
   /** Tracks the text the editor and the document agreed on, and merges edits into it minimally (fidelity.ts). */
   const sync = useRef(new FormattedSync());
   const latest = useRef({ value, visible, onChange });
+  /** An Undo / Redo step is being reported: what it puts back is not proven yours (round 3, item 8). */
+  const historyPending = useRef(false);
+  const report = (text: string) => {
+    if (!historyPending.current) return latest.current.onChange(text);
+    historyPending.current = false;
+    withOrigin("unknown", () => latest.current.onChange(text));
+  };
   const [ready, setReady] = useState(false);
   // Rebuild the editor when remote images were allowed (their views resolve a link once) or, for documents that hold
   // Mermaid diagrams, when the light / dark theme changes (diagrams are drawn in the theme's colours).
@@ -89,7 +103,7 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
         [Crepe.Feature.ImageBlock]: { proxyDomURL: makeImageProxy(docId), onUpload: (file: File) => uploadImage(docId, file) },
         [Crepe.Feature.Latex]: { katexOptions: { throwOnError: false } },
         [Crepe.Feature.CodeMirror]: { theme: codeBlockTheme },
-        [Crepe.Feature.Toolbar]: { buildToolbar: (builder) => addCommentButton(builder, docId) },
+        [Crepe.Feature.Toolbar]: selectionToolbarConfig(docId),
       },
     });
     crepe.editor.config((ctx) => {
@@ -112,12 +126,26 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
         },
       }));
     });
-    crepe.editor.use(findPlugin).use(inlineMathSwitch).use(frontMatterPastePlugin).use(writingModes).use(htmlCommentStyle).use(citationMarks(docId)).use(historyTag(() => sync.current.noteHistoryStep()));
+    crepe.editor
+      .use(findPlugin)
+      .use(inlineMathSwitch)
+      .use(frontMatterPastePlugin)
+      .use(writingModes)
+      .use(htmlCommentStyle)
+      .use(citationMarks(docId))
+      .use(allowHostButtons(docId))
+      .use(
+        historyTag(() => {
+          sync.current.noteHistoryStep();
+          historyPending.current = true;
+        }),
+      );
     installFormattedReview(crepe.editor, docId);
     crepe.on((l) =>
       l.markdownUpdated((_ctx, md) => {
         const text = sync.current.emit(unprotectMarkers(md));
-        if (text !== null) latest.current.onChange(text);
+        if (text !== null) report(text);
+        else historyPending.current = false;
       }),
     );
     // Creation and destruction are serialised: a tab closed before creation finished must not tear the
@@ -143,9 +171,19 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
           // apply what it has queued, then read the editor's state (its own listener is debounced).
           (getView() as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.();
           const text = sync.current.emit(unprotectMarkers(crepe.getMarkdown()));
-          if (text !== null) latest.current.onChange(text);
+          if (text !== null) report(text);
+          else historyPending.current = false;
         },
         pmView: getView,
+        cursorOffset: () => {
+          const view = getView();
+          const marked = view.state.tr.insertText(CURSOR, view.state.selection.to).doc;
+          const serialize = crepe.editor.action((ctx) => ctx.get(serializerCtx));
+          const text = sync.current.preview(unprotectMarkers(serialize(marked)));
+          const at = text?.indexOf(CURSOR) ?? -1;
+          // Only when taking the mark out gives the document back is the place the one meant.
+          return text && at >= 0 && text.slice(0, at) + text.slice(at + 1) === sync.current.text ? at : null;
+        },
         placeCaretAt: (x, y) => pmCaretAtPoint(getView(), { x, y }),
         find: makePmFindAdapter(getView),
         outline: makePmOutlineNav(getView),
@@ -192,7 +230,7 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
               v.dispatch(closeHistory(v.state.tr));
             });
           close();
-          crepe.editor.action(replaceAll(protectMarkers(sync.current.load(text))));
+          crepe.editor.action(replaceChanged(protectMarkers(sync.current.load(text))));
           close();
           sync.current.markLoaded(unprotectMarkers(crepe.getMarkdown()));
           // Report right away (the editor's own listener is debounced).
@@ -204,14 +242,19 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
             const { from, to } = state.selection;
             return { text: state.doc.textBetween(from, to, "\n") };
           }),
-        insertAtCursor: (md) =>
+        insertAtCursor: (md) => {
           crepe.editor.action((ctx) => {
             // Collapse the selection to its head first: `insert` would replace it.
             const view = ctx.get(editorViewCtx);
             const collapse = pmCollapseToHead(view.state);
             if (collapse) view.dispatch(collapse);
             insert(md)(ctx);
-          }),
+          });
+          // Report right away, under the writer the caller set (round 7, Astra: the editor's own
+          // listener is debounced, and by then an agent's insertion would be reported as typing).
+          const text = sync.current.emit(unprotectMarkers(crepe.getMarkdown()));
+          if (text !== null) report(text);
+        },
         revealLine: (_line, needle) =>
           crepe.editor.action((ctx) => {
             const view = ctx.get(editorViewCtx);
@@ -241,8 +284,12 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
     };
     root.addEventListener("click", onClick);
     const offLinks = installFormattedLinkClicks(root, (href) => void followLink(docId, href));
+    const offMenuKeys = installSelectionMenuKeys(root, () => crepeRef.current?.editor.action((ctx) => ctx.get(editorViewCtx).focus()));
+    const offFollowKey = installFollowKey(root, docId);
     return () => {
       offLinks();
+      offMenuKeys();
+      offFollowKey();
       root.removeEventListener("click", onClick);
       disposed = true;
       unregister?.();
@@ -257,7 +304,7 @@ export function FormattedEditor({ docId, value, visible, onChange }: Props) {
     if (!ready || !visible || !crepe || value === sync.current.text) return;
     // Only the front matter changed (its panel, or a front-matter-only edit): the page is untouched.
     if (sync.current.adoptFront(value)) return;
-    crepe.editor.action(replaceAll(protectMarkers(sync.current.load(value))));
+    crepe.editor.action(replaceChanged(protectMarkers(sync.current.load(value))));
     sync.current.markLoaded(unprotectMarkers(crepe.getMarkdown()));
   }, [value, visible, ready]);
 

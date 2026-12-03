@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
+import { CLAUDE, signInAlso } from "./agents";
 import { ApprovalCard } from "./ApprovalCard";
-import { friendlyError } from "./errors";
+import { Command } from "./CliBanner";
+import { friendlyError, signInProblem } from "./errors";
 import { toolLabel } from "./itemState";
 import { Markdown } from "./Markdown";
 import { chatImageUrl } from "./store";
@@ -25,7 +27,7 @@ function StoredImage({ sessionId, image }: { sessionId: string; image: ImageRef 
   if (missing) return <div className="rounded border border-line px-2 py-1 text-[12px] text-faint">Image not available</div>;
   if (!url) return <div className="h-16 w-24 animate-pulse rounded bg-hover" />;
   return (
-    <button type="button" onClick={() => setLarge((l) => !l)} title={image.name ?? "Image"} className="block max-w-full">
+    <button type="button" onClick={() => setLarge((l) => !l)} title={image.name ?? "Image"} aria-expanded={large} aria-label={`${image.name ?? "Image"}, ${large ? "shown large" : "show larger"}`} className="block max-w-full">
       <img src={url} alt={image.name ?? "attached image"} data-testid="chat-user-image" className={`max-w-full rounded-lg border border-line ${large ? "" : "max-h-36"}`} />
     </button>
   );
@@ -41,16 +43,20 @@ export function UserItem({ item, sessionId }: { item: ChatItem; sessionId: strin
           ))}
         </div>
       )}
-      {item.attachments?.map((a, n) => (
-        <details key={n} className="max-w-[88%] rounded-lg border border-line bg-bg text-[12px]" data-testid="chat-user-attachment">
-          <summary className="flex cursor-default list-none items-center gap-1.5 px-2 py-1 text-muted select-none">
-            <Icon name="selection" size={12} />
-            <span className="truncate">{a.label}</span>
-          </summary>
-          <pre className="max-h-48 overflow-auto border-t border-line px-2 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap break-words select-text">{clipResult(a.text)}</pre>
-        </details>
-      ))}
-      {item.text && <div className="max-w-[88%] rounded-2xl rounded-br-md bg-selected px-3 py-1.5 whitespace-pre-wrap break-words select-text">{item.text}</div>}
+      {(item.text || !!item.attachments?.length) && (
+        <div className="flex max-w-[86%] flex-col items-start gap-1 rounded-[10px] bg-surface px-2.5 py-2">
+          {item.attachments?.map((a, n) => (
+            <details key={n} className="max-w-full text-[12px]" data-testid="chat-user-attachment">
+              <summary className="flex w-fit max-w-full cursor-default list-none items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-0.5 font-semibold select-none">
+                <Icon name="selection" size={12} className="shrink-0" />
+                <span className="truncate">{a.label}</span>
+              </summary>
+              <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-line bg-bg px-2 py-1.5 font-mono text-[12px] whitespace-pre-wrap break-words select-text">{clipResult(a.text)}</pre>
+            </details>
+          ))}
+          {item.text && <div className="max-w-full whitespace-pre-wrap break-words select-text">{item.text}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -68,9 +74,9 @@ export function ThinkingItem({ item }: { item: ChatItem }) {
   if (!item.text && !item.streaming) return null;
   return (
     <details className="group text-muted" data-testid="chat-thinking">
-      <summary className="flex cursor-default list-none items-center gap-1.5 text-[12px] text-faint select-none">
-        <Icon name="chevron" size={11} className="transition-transform group-open:rotate-90" />
+      <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-0.5 text-[12px] select-none">
         {item.streaming ? "Thinking…" : "Thought"}
+        <Icon name="chevron" size={12} className="transition-transform group-open:rotate-90" />
       </summary>
       <div className="mt-1 border-l-2 border-line pl-3 text-[12px] whitespace-pre-wrap select-text">{item.text}</div>
     </details>
@@ -85,7 +91,7 @@ function BlockedItem({ item }: { item: ChatItem }) {
     <div className="rounded-md border border-line bg-bg p-2.5 text-[12.5px]" data-testid="chat-approval" data-status="blocked">
       <div className="font-medium">{toolLabel(item.name).tool}: refused by the file&apos;s agent mode</div>
       <div className="mt-0.5 text-muted select-text">{first}</div>
-      <details className="mt-1 text-[11.5px] text-faint">
+      <details className="mt-1 text-[12px] text-faint">
         <summary className="cursor-default select-none">What the agent was told</summary>
         <div className="mt-1 select-text" data-testid="approval-rule">
           {reason}
@@ -95,28 +101,43 @@ function BlockedItem({ item }: { item: ChatItem }) {
   );
 }
 
-export function ErrorItem({ item, agent }: { item: ChatItem; agent?: AgentInfo }) {
+/** An error of the agent. `retry`: offered on the one the last message ended in. */
+export function ErrorItem({ item, agent = CLAUDE, retry }: { item: ChatItem; agent?: AgentInfo; retry?: () => void }) {
   const { message, details } = friendlyError(item.text ?? "", agent);
+  const signedOut = signInProblem(item.text ?? "");
+  const also = signInAlso(agent.id);
+  const again = retry && (
+    <button type="button" onClick={retry} title="Send your last message again" data-testid="chat-retry" className="am-btn am-btn-primary">
+      Retry
+    </button>
+  );
   return (
-    <div className="rounded border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[12.5px] select-text" data-testid="chat-error" role="alert">
-      <div className="flex gap-1.5 break-words text-danger">
-        <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{message}</span>
+    <div className="rounded-lg border border-danger bg-bg px-2.5 py-2 text-[12px] select-text" data-testid="chat-error" role="alert">
+      <div className="flex gap-1.5 font-semibold break-words">
+        <Icon name="alert" size={14} className="mt-px shrink-0 text-danger" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{signedOut ? `${agent.name} stopped: you are signed out` : message}</span>
       </div>
+      {signedOut && <div className="mt-1 break-words">Sign in again in a terminal{also ? `, or ${also}` : ""}, then retry. Your message is kept.</div>}
       {details && (
-        <details className="mt-1 text-[11.5px] text-muted">
+        <details className="mt-1 text-muted">
           <summary className="cursor-default select-none">Details</summary>
-          <pre className="mt-1 max-h-48 overflow-auto font-mono text-[11.5px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="chat-error-details">
+          <pre className="mt-1 max-h-48 overflow-auto font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="chat-error-details">
             {clipResult(details)}
           </pre>
         </details>
+      )}
+      {(signedOut || again) && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {signedOut && <Command text={agent.loginCommand} word="Copy command" className="min-w-0" />}
+          {again}
+        </div>
       )}
     </div>
   );
 }
 
 export function NoticeItem({ item }: { item: ChatItem }) {
-  return <div className="text-center text-[11.5px] text-faint">{item.text}</div>;
+  return <div className="text-center text-[12px] text-faint">{item.text}</div>;
 }
 
 export interface TranscriptContext extends RowContext {
@@ -124,6 +145,10 @@ export interface TranscriptContext extends RowContext {
   /** The chat's agent, named in its errors (Claude when not said). */
   agent?: AgentInfo;
   respond: (approvalId: string, c: ApprovalChoice) => void;
+  /** What stands in the transcript for a card that waits; without it, the card itself. */
+  waiting?: (item: ChatItem) => ReactNode;
+  /** "Retry", on the error with this id. */
+  retry?: { id: number; run: () => void };
 }
 
 /**
@@ -155,10 +180,13 @@ export function renderItems(items: ChatItem[], ctx: TranscriptContext) {
         return <ToolRow key={item.id} item={item} cards={(item.toolUseId && cards.get(item.toolUseId)) || []} known={item.permission ? named.get(sameCall(item)) : undefined} {...rows} />;
       case "approval":
         if (item.status === "blocked") return <BlockedItem key={item.id} item={item} />;
-        if (item.status === "pending") return <ApprovalCard key={`${ctx.sessionId}-${item.id}`} item={item} onRespond={ctx.respond} />;
+        if (item.status === "pending") {
+          if (ctx.waiting) return <Fragment key={`${ctx.sessionId}-${item.id}`}>{ctx.waiting(item)}</Fragment>;
+          return <ApprovalCard key={`${ctx.sessionId}-${item.id}`} item={item} onRespond={ctx.respond} />;
+        }
         return item.toolUseId && calls.has(item.toolUseId) ? null : <AnsweredCard key={item.id} item={item} {...rows} />;
       case "error":
-        return <ErrorItem key={item.id} item={item} agent={ctx.agent} />;
+        return <ErrorItem key={item.id} item={item} agent={ctx.agent} retry={ctx.retry?.id === item.id ? ctx.retry.run : undefined} />;
       case "notice":
         return <NoticeItem key={item.id} item={item} />;
     }

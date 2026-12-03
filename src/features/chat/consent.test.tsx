@@ -49,16 +49,16 @@ describe("what the buttons give", () => {
     const gone = approval({ name: "mcp__amark__browser_click", input: { ref: "a-e9" }, card: { tab, element: { role: "", name: "", kind: "", state: "gone" } } });
     const el = card(gone);
     expect(unsure(gone)).toBe(true);
-    expect(q(el, "approve-once")!.className).not.toContain("bg-primary");
+    expect(q(el, "approve-once")!.className).not.toContain("am-btn-primary");
     expect(q(el, "approve-session")).toBeNull();
     expect(all(el, "approval-why").map((e) => e.textContent)).toContain("Deny lets the agent look at the page again and ask about what is there now.");
     const found = card(approval({ name: "mcp__amark__browser_click", input: { ref: "a-e1" }, card: { tab, element: { role: "button", name: "Go", kind: "", state: "found" } } }));
-    expect(q(found, "approve-once")!.className).toContain("bg-primary");
+    expect(q(found, "approve-once")!.className).toContain("am-btn-primary");
   });
   it("says on the button how long “Always in this chat” lasts (N3-07)", () => {
     const el = card(approval({ name: "mcp__amark__browser_snapshot", input: {}, card: { site: "https://docs.test", tab, always: "read pages of https://docs.test, live and captured", allowTurn: true } }));
     const always = q(el, "approve-session")!;
-    expect(always.textContent).toBe("Always in this chat: read pages of https://docs.test, live and captured" + "until you withdraw it, delete this chat or quit AMark");
+    expect(always.textContent).toBe("Always in this chat: read pages of https://docs.test, live and captured" + "until you withdraw it, delete this chat or quit AMark" + "⇧⌘↩");
     expect(always.getAttribute("title")).toContain("quit AMark");
     const list = document.createElement("div");
     list.innerHTML = renderToStaticMarkup(<PermissionList permissions={[{ id: "p", label: "read pages of https://docs.test, live and captured", until: "chat" }]} onRevoke={() => undefined} />);
@@ -69,7 +69,7 @@ describe("what the buttons give", () => {
     const el = card(approval({ name: "Write", input: { file_path: "/p/ws/draft.md", content: "x" }, card: { file, folder: "/p/ws", turnScope: "changes to files in ws" } }));
     expect(q(el, "approve-session")).toBeNull();
     expect(q(el, "approve-turn")!.textContent).toBe("Allow changes to files in ws until the agent finishes");
-    expect(q(el, "approve-once")!.className).toContain("bg-primary");
+    expect(q(el, "approve-once")!.className).toContain("am-btn-primary");
     // Without a turn to last for, there is only this one call.
     expect(q(card(approval({ name: "Write", input: { file_path: "/p/ws/draft.md", content: "x" }, card: { file } })), "approve-turn")).toBeNull();
   });
@@ -88,16 +88,21 @@ describe("what the buttons give", () => {
     expect([...q(el, "approval-risks")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(risks);
     expect(q(el, "approve-turn")).toBeNull();
     expect(q(el, "approve-session")).toBeNull();
-    expect(q(el, "approve-once")!.className).not.toContain("bg-primary");
+    expect(q(el, "approve-once")!.className).not.toContain("am-btn-primary");
   });
   it("answers “turn” from its own button", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.body.appendChild(document.createElement("div"));
     const root: Root = createRoot(host);
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     act(() => root.render(<>{renderItems([approval({ card: { turnScope: "changes to files in ws" } })], ctx())}</>));
+    // Pressed (also from the keyboard) once the card has stood still a moment (round 2, 4).
+    now += 1000;
     act(() => (q(host, "approve-turn") as HTMLButtonElement).click());
     expect(respond).toHaveBeenCalledWith("a", "turn");
     act(() => root.unmount());
+    clock.mockRestore();
   });
   it("says for how long a turn-long permission was given once the card is answered", () => {
     const item = approval({ status: "allowed", permission: { id: "p1", label: "change files in ws" }, card: { turnScope: "changes to files in ws" } });

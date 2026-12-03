@@ -26,6 +26,8 @@ pub struct BaselineRow {
     pub origin_label: Option<String>,
     pub lanes: Option<String>,
     pub disk_text: Option<String>,
+    /// The review's tag numbering and decisions (the frontend's JSON, opaque here).
+    pub ledger: Option<String>,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -36,6 +38,7 @@ pub struct BaselinePatch {
     pub origin_label: Option<String>,
     pub lanes: Option<String>,
     pub disk_text: Option<String>,
+    pub ledger: Option<String>,
 }
 
 pub fn baseline_get(db: &Db, path: &str) -> AppResult<Option<BaselineRow>> {
@@ -43,7 +46,7 @@ pub fn baseline_get(db: &Db, path: &str) -> AppResult<Option<BaselineRow>> {
     let conn = db.conn();
     Ok(conn
         .query_row(
-            "SELECT document_id, content, origin_kind, origin_ref, origin_label, lanes, disk_text
+            "SELECT document_id, content, origin_kind, origin_ref, origin_label, lanes, disk_text, ledger
              FROM working_baselines WHERE document_id = ?1",
             params![id],
             |r| {
@@ -55,6 +58,7 @@ pub fn baseline_get(db: &Db, path: &str) -> AppResult<Option<BaselineRow>> {
                     origin_label: r.get(4)?,
                     lanes: r.get(5)?,
                     disk_text: r.get(6)?,
+                    ledger: r.get(7)?,
                 })
             },
         )
@@ -68,11 +72,13 @@ pub fn baseline_set(db: &Db, path: &str, p: &BaselinePatch) -> AppResult<String>
     let t = now();
     let exists: bool = conn.query_row("SELECT count(*) FROM working_baselines WHERE document_id = ?1", params![id], |r| r.get::<_, i64>(0))? > 0;
     if !exists {
-        let content = p.content.clone().unwrap_or_default();
+        // Only a write that brings the baseline's text starts a review: a late patch for a file whose
+        // row is gone (trashed, moved) must not leave an empty baseline behind.
+        let Some(content) = p.content.clone() else { return Ok(id) };
         conn.execute(
-            "INSERT INTO working_baselines (document_id, content, origin_kind, origin_ref, origin_label, lanes, disk_text, inserted_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![id, content, p.origin_kind.as_deref().unwrap_or("file"), p.origin_ref, p.origin_label, p.lanes, p.disk_text, t],
+            "INSERT INTO working_baselines (document_id, content, origin_kind, origin_ref, origin_label, lanes, disk_text, inserted_at, updated_at, ledger)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)",
+            params![id, content, p.origin_kind.as_deref().unwrap_or("file"), p.origin_ref, p.origin_label, p.lanes, p.disk_text, t, p.ledger],
         )?;
     } else {
         conn.execute(
@@ -83,12 +89,92 @@ pub fn baseline_set(db: &Db, path: &str, p: &BaselinePatch) -> AppResult<String>
                origin_label = CASE WHEN ?3 IS NOT NULL THEN ?5 ELSE origin_label END,
                lanes = COALESCE(?6, lanes),
                disk_text = COALESCE(?7, disk_text),
+               ledger = COALESCE(?9, ledger),
                updated_at = ?8
              WHERE document_id = ?1",
-            params![id, p.content, p.origin_kind, p.origin_ref, p.origin_label, p.lanes, p.disk_text, t],
+            params![id, p.content, p.origin_kind, p.origin_ref, p.origin_label, p.lanes, p.disk_text, t, p.ledger],
         )?;
     }
     Ok(id)
+}
+
+// ---- files that may wait for review ----
+
+/// Files larger than this are not read for the "To review" list.
+const PENDING_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const PENDING_MAX_FILES: usize = 200;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct PendingRow {
+    pub path: String,
+    pub content: String,
+    pub origin_kind: String,
+    pub origin_ref: Option<String>,
+    pub lanes: Option<String>,
+    pub disk_text: Option<String>,
+    pub ledger: Option<String>,
+    /// The file as it is on disk now.
+    pub current: String,
+    /// The stored conflict with the disk, if one waits.
+    pub conflict: Option<String>,
+}
+
+/// The tracked files below `folder` whose text differs from their review baseline, or that hold an
+/// unsettled conflict: what the window needs to count what waits in files that are not open. Only
+/// files AMark already keeps a baseline of are read.
+pub fn pending(db: &Db, folder: &str) -> AppResult<Vec<PendingRow>> {
+    let prefix = format!("{}/", folder.trim_end_matches('/'));
+    let rows: Vec<PendingRow> = {
+        let conn = db.conn();
+        let mut st = conn.prepare(
+            "SELECT d.current_path, b.content, b.origin_kind, b.origin_ref, b.lanes, b.disk_text, b.ledger, c.conflicts
+             FROM working_baselines b
+             JOIN documents d ON d.id = b.document_id
+             LEFT JOIN review_conflicts c ON c.document_id = b.document_id
+             WHERE d.discarded_at IS NULL AND substr(d.current_path, 1, length(?1)) = ?1
+             ORDER BY d.current_path",
+        )?;
+        let rows = st
+            .query_map(params![prefix], |r| {
+                Ok(PendingRow {
+                    path: r.get(0)?,
+                    content: r.get(1)?,
+                    origin_kind: r.get(2)?,
+                    origin_ref: r.get(3)?,
+                    lanes: r.get(4)?,
+                    disk_text: r.get(5)?,
+                    ledger: r.get(6)?,
+                    conflict: r.get(7)?,
+                    current: String::new(),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    let mut out = Vec::new();
+    for mut row in rows {
+        // A file that left (or became a link elsewhere) is not read.
+        let file = std::path::Path::new(&row.path);
+        let Ok(meta) = std::fs::symlink_metadata(file) else { continue };
+        if !meta.is_file() || meta.len() > PENDING_MAX_BYTES {
+            continue;
+        }
+        let Ok(current) = std::fs::read_to_string(file) else { continue };
+        if current == row.content && row.conflict.is_none() {
+            continue;
+        }
+        row.current = current;
+        out.push(row);
+        if out.len() >= PENDING_MAX_FILES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn review_pending(db: State<'_, Db>, folder: String) -> AppResult<Vec<PendingRow>> {
+    pending(&db, &folder)
 }
 
 // ---- overwritten texts ----
@@ -204,25 +290,34 @@ const REASON_MAX_AGE_DAYS: i64 = 180;
 #[derive(Serialize, Debug, PartialEq)]
 pub struct ReasonRow {
     pub id: String,
+    /// Empty: the edit came without one (the row only says which turn wrote it).
     pub reason: String,
+    pub turn: Option<String>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct TurnEdit {
+    pub path: String,
+    pub id: String,
 }
 
 /// Stores the reason of agent edit `edit_id` (its `a:<id>` provenance lane) for the document at
 /// `path`. Old and surplus reasons of the document are pruned.
-pub fn reason_set(db: &Db, path: &str, edit_id: &str, reason: &str) -> AppResult<()> {
+pub fn reason_set(db: &Db, path: &str, edit_id: &str, reason: &str, turn: Option<&str>) -> AppResult<()> {
     if edit_id.is_empty() || edit_id.len() > 64 || !edit_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(crate::error::AppError::Other("invalid edit id".into()));
     }
     let reason: String = reason.trim().chars().take(500).collect();
-    if reason.is_empty() {
+    let turn = turn.map(|t| t.chars().take(120).collect::<String>()).filter(|t| !t.is_empty());
+    if reason.is_empty() && turn.is_none() {
         return Ok(());
     }
     let doc = store::document_id_for_path(db, path)?;
     let c = db.conn();
     c.execute(
-        "INSERT INTO agent_reasons (document_id, anchor, reason, inserted_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(document_id, anchor) DO UPDATE SET reason = excluded.reason, inserted_at = excluded.inserted_at",
-        params![doc, edit_id, reason, now()],
+        "INSERT INTO agent_reasons (document_id, anchor, reason, inserted_at, turn) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(document_id, anchor) DO UPDATE SET reason = excluded.reason, inserted_at = excluded.inserted_at, turn = COALESCE(excluded.turn, turn)",
+        params![doc, edit_id, reason, now(), turn],
     )?;
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(REASON_MAX_AGE_DAYS)).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     c.execute(
@@ -234,14 +329,30 @@ pub fn reason_set(db: &Db, path: &str, edit_id: &str, reason: &str) -> AppResult
 
 pub fn reasons_get(db: &Db, path: &str) -> AppResult<Vec<ReasonRow>> {
     let c = db.conn();
-    let mut st = c.prepare("SELECT r.anchor, r.reason FROM agent_reasons r JOIN documents d ON d.id = r.document_id WHERE d.current_path = ?1 ORDER BY r.id")?;
-    let rows = st.query_map(params![path], |r| Ok(ReasonRow { id: r.get(0)?, reason: r.get(1)? }))?.collect::<Result<_, _>>()?;
+    let mut st = c.prepare("SELECT r.anchor, r.reason, r.turn FROM agent_reasons r JOIN documents d ON d.id = r.document_id WHERE d.current_path = ?1 ORDER BY r.id")?;
+    let rows = st.query_map(params![path], |r| Ok(ReasonRow { id: r.get(0)?, reason: r.get(1)?, turn: r.get(2)? }))?.collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// The edits one agent turn made, in whichever files.
+pub fn turn_edits(db: &Db, turn: &str) -> AppResult<Vec<TurnEdit>> {
+    let c = db.conn();
+    let mut st = c.prepare(
+        "SELECT d.current_path, r.anchor FROM agent_reasons r JOIN documents d ON d.id = r.document_id
+         WHERE r.turn = ?1 AND d.discarded_at IS NULL ORDER BY d.current_path, r.id LIMIT 200",
+    )?;
+    let rows = st.query_map(params![turn], |r| Ok(TurnEdit { path: r.get(0)?, id: r.get(1)? }))?.collect::<Result<_, _>>()?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub fn agent_reason_set(db: State<'_, Db>, path: String, edit_id: String, reason: String) -> AppResult<()> {
-    reason_set(&db, &path, &edit_id, &reason)
+pub fn agent_turn_edits(db: State<'_, Db>, turn: String) -> AppResult<Vec<TurnEdit>> {
+    turn_edits(&db, &turn)
+}
+
+#[tauri::command]
+pub fn agent_reason_set(db: State<'_, Db>, path: String, edit_id: String, reason: String, turn: Option<String>) -> AppResult<()> {
+    reason_set(&db, &path, &edit_id, &reason, turn.as_deref())
 }
 
 #[tauri::command]
@@ -368,20 +479,71 @@ mod tests {
     #[test]
     fn agent_reasons_are_keyed_by_edit_and_follow_a_move() {
         let db = crate::db::open_in_memory().unwrap();
-        reason_set(&db, "/r/a.md", "e1", "Fix the date").unwrap();
-        reason_set(&db, "/r/a.md", "e2", "Same text, other reason").unwrap();
-        reason_set(&db, "/r/a.md", "e1", "Fix the date (again)").unwrap();
-        reason_set(&db, "/r/a.md", "e3", "   ").unwrap();
-        assert!(reason_set(&db, "/r/a.md", "bad id!", "x").is_err());
+        reason_set(&db, "/r/a.md", "e1", "Fix the date", None).unwrap();
+        reason_set(&db, "/r/a.md", "e2", "Same text, other reason", None).unwrap();
+        reason_set(&db, "/r/a.md", "e1", "Fix the date (again)", None).unwrap();
+        reason_set(&db, "/r/a.md", "e3", "   ", None).unwrap();
+        assert!(reason_set(&db, "/r/a.md", "bad id!", "x", None).is_err());
         let got = reasons_get(&db, "/r/a.md").unwrap();
-        assert_eq!(got, vec![ReasonRow { id: "e1".into(), reason: "Fix the date (again)".into() }, ReasonRow { id: "e2".into(), reason: "Same text, other reason".into() }]);
+        assert_eq!(got, vec![ReasonRow { id: "e1".into(), reason: "Fix the date (again)".into(), turn: None }, ReasonRow { id: "e2".into(), reason: "Same text, other reason".into(), turn: None }]);
         crate::db::store::document_move(&db, "/r/a.md", "/r/b.md").unwrap();
         assert!(reasons_get(&db, "/r/a.md").unwrap().is_empty());
         assert_eq!(reasons_get(&db, "/r/b.md").unwrap().len(), 2);
         for i in 0..(REASONS_PER_DOC + 5) {
-            reason_set(&db, "/r/b.md", &format!("x{i}"), "r").unwrap();
+            reason_set(&db, "/r/b.md", &format!("x{i}"), "r", None).unwrap();
         }
         assert_eq!(reasons_get(&db, "/r/b.md").unwrap().len() as i64, REASONS_PER_DOC);
     }
 
+
+    #[test]
+    fn a_patch_without_the_text_starts_no_review() {
+        let db = open_in_memory().unwrap();
+        baseline_set(&db, "/x/new.md", &BaselinePatch { ledger: Some("{}".into()), ..Default::default() }).unwrap();
+        assert!(baseline_get(&db, "/x/new.md").unwrap().is_none());
+    }
+
+    #[test]
+    fn edits_of_one_turn_are_found_in_every_file() {
+        let db = open_in_memory().unwrap();
+        reason_set(&db, "/r/a.md", "e1", "", Some("chat:4")).unwrap();
+        reason_set(&db, "/r/b.md", "e2", "Why", Some("chat:4")).unwrap();
+        reason_set(&db, "/r/b.md", "e3", "Why", Some("chat:6")).unwrap();
+        // Without a reason and without a turn there is nothing to keep.
+        reason_set(&db, "/r/a.md", "e4", " ", None).unwrap();
+        let found = turn_edits(&db, "chat:4").unwrap();
+        assert_eq!(found, vec![TurnEdit { path: "/r/a.md".into(), id: "e1".into() }, TurnEdit { path: "/r/b.md".into(), id: "e2".into() }]);
+        let a = reasons_get(&db, "/r/a.md").unwrap();
+        assert_eq!(a, vec![ReasonRow { id: "e1".into(), reason: String::new(), turn: Some("chat:4".into()) }]);
+    }
+
+    #[test]
+    fn pending_lists_the_tracked_files_below_a_folder_that_differ_from_their_baseline() {
+        let db = open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = |name: &str, text: &str| {
+            let p = root.join(name);
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let changed = file("changed.md", "new\n");
+        let same = file("same.md", "same\n");
+        let held = file("held.md", "x\n");
+        let gone = root.join("gone.md").to_string_lossy().into_owned();
+        let set = |p: &str, content: &str| {
+            baseline_set(&db, p, &BaselinePatch { content: Some(content.into()), disk_text: Some(content.into()), ledger: Some("{}".into()), ..Default::default() }).unwrap();
+        };
+        set(&changed, "old\n");
+        set(&same, "same\n");
+        set(&held, "x\n");
+        set(&gone, "x\n");
+        conflict_set(&db, &held, Some("{\"theirs\":\"y\"}")).unwrap();
+        // A sibling folder whose name starts the same is not below the folder.
+        set("/elsewhere/other.md", "a");
+        let rows = pending(&db, &root.to_string_lossy()).unwrap();
+        assert_eq!(rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), vec![changed.as_str(), held.as_str()]);
+        assert_eq!((rows[0].content.as_str(), rows[0].current.as_str(), rows[0].ledger.as_deref()), ("old\n", "new\n", Some("{}")));
+        assert!(rows[1].conflict.is_some());
+    }
 }

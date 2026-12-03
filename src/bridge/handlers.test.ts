@@ -36,7 +36,7 @@ vi.mock("../lib/ipc", () => ({
 const { handlers } = await import("./handlers");
 const { useDocuments } = await import("../stores/documents");
 const { useFolder } = await import("../stores/folder");
-const { useLayout } = await import("../stores/layout");
+const { isWanted, useLayout } = await import("../stores/layout");
 const { registerEditor } = await import("../features/editor/formatCommands");
 
 function seed(text: string) {
@@ -177,14 +177,40 @@ describe("workspace handlers", () => {
     expect(s.tabs).toHaveLength(1);
     expect(s.tabs[0]!.active).toBe(true);
     expect(s.active_document.lines).toBe(3);
-    expect(Object.keys(s.panels)).toEqual(["sidebar", "browser", "chat", "drawer"]);
+    expect(Object.keys(s.panels)).toEqual(["sidebar", "margin", "browser", "chat", "sources"]);
+  });
+
+  it("get_ui_state tells the agent that focus mode is on", async () => {
+    type S = { focus_mode: boolean; typewriter_mode: boolean; note: string };
+    const off = (await handlers.get_ui_state!({})) as S;
+    expect(off.focus_mode).toBe(false);
+    expect(off.note).not.toMatch(/Focus mode is on/);
+    useLayout.getState().setFocus(true);
+    try {
+      const on = (await handlers.get_ui_state!({})) as S;
+      expect(on.focus_mode).toBe(true);
+      expect(typeof on.typewriter_mode).toBe("boolean");
+      expect(on.note).toMatch(/Focus mode is on/);
+    } finally {
+      useLayout.getState().setFocus(false);
+    }
   });
 
   it("set_panels shows and hides panels", async () => {
-    await handlers.set_panels!({ browser: { visible: true }, sidebar: { visible: false }, drawer_tab: "review" });
+    await handlers.set_panels!({ browser: { visible: true }, sidebar: { visible: false }, sidebar_tab: "versions" });
     const l = useLayout.getState();
-    expect(l.browser.visible).toBe(true);
-    expect(l.sidebar.visible).toBe(false);
-    expect(l.drawerTab).toBe("review");
+    expect(isWanted(l, "browser")).toBe(true);
+    expect(isWanted(l, "sidebar")).toBe(false);
+    expect(l.sidebarTab).toBe("versions");
+  });
+
+  it("set_panels opens one pane tenant at a time and can ask the tree back beside it", async () => {
+    await handlers.set_panels!({ sources: { visible: true } });
+    await handlers.set_panels!({ chat: { visible: true }, sidebar: { visible: true }, margin: { visible: true } });
+    const l = useLayout.getState();
+    expect(["chat", "sources", "browser"].map((p) => isWanted(l, p as "chat"))).toEqual([true, false, false]);
+    expect([isWanted(l, "sidebar"), isWanted(l, "margin")]).toEqual([true, true]);
+    const out = (await handlers.set_panels!({ chat: { visible: false } })) as { panels: Record<string, { visible: boolean }> };
+    expect(out.panels.chat!.visible).toBe(false);
   });
 });

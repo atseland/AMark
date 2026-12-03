@@ -3,7 +3,8 @@
  * Status marks in the two real editors, with the source commands mocked: marks follow the statuses,
  * a click opens the source viewer, and the Markdown is never touched (byte for byte).
  */
-import { TextSelection } from "@milkdown/kit/prose/state";
+import { EditorView } from "@codemirror/view";
+import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,6 +92,38 @@ describe("Formatted view", () => {
     expect(ed.text()).toBe(TEXT.replace("Later claim", "Later claim indeed"));
   });
 
+  it("opens a citation with Enter on its selected or focused mark, and leaves Enter alone beside it", async () => {
+    seed("f6", "formatted");
+    const ed = await openFormatted(TEXT, { docId: "f6", settle: 100 });
+    cleanup.push(() => ed.unmount());
+    await refreshDocCitations("f6");
+    await wait();
+    let ref = -1;
+    ed.view.state.doc.descendants((n, pos) => {
+      if (ref < 0 && n.type.name === "footnote_reference") ref = pos;
+      return true;
+    });
+    const enter = (target: Element) => {
+      const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    // The arrow keys select the reference.
+    ed.view.dispatch(ed.view.state.tr.setSelection(NodeSelection.create(ed.view.state.doc, ref)));
+    expect(enter(ed.view.dom)).toBe(true);
+    expect(opened).toEqual([{ sourceId: SRC, quote: QUOTE, label: A }]);
+    // The mark with the keyboard on it.
+    const mark = ed.view.dom.querySelector<HTMLElement>(`sup[data-cite="${B}"]`)!;
+    expect(mark.getAttribute("tabindex")).toBe("0");
+    expect(mark.getAttribute("aria-keyshortcuts")).toBe("Enter");
+    expect(enter(mark)).toBe(true);
+    expect(opened[1]).toMatchObject({ label: B });
+    // The caret behind a reference: Enter is the editor's.
+    ed.view.dispatch(ed.view.state.tr.setSelection(TextSelection.create(ed.view.state.doc, ref + 1)));
+    enter(ed.view.dom);
+    expect(opened).toHaveLength(2);
+  });
+
   it("hides only the comment that makes the citation, also on a line of its own", async () => {
     const own = (label: string) => `[^${label}]: [Release notes](https://example.org/notes), accessed 2026-12-02:\n    “${QUOTE}”`;
     const cite = (source: string) => `<!-- amark-cite {"source":"${source}"} -->`;
@@ -168,6 +201,21 @@ describe("Source view", () => {
 
     host.querySelector<HTMLElement>(`.cm-cite-dot[data-cite="${B}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
     expect(opened).toEqual([{ sourceId: SRC, quote: "This sentence is not on the page.", label: B }]);
+
+    // Enter with the caret inside a reference, or on its mark; at the reference's edge it is a new line.
+    const view = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+    const enter = (target: Element) => void target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    const token = TEXT.indexOf(`[^${A}]`);
+    await act(async () => view.dispatch({ selection: { anchor: token + 4 } }));
+    await act(async () => enter(view.contentDOM));
+    expect(opened[1]).toEqual({ sourceId: SRC, quote: QUOTE, label: A });
+    expect(view.state.doc.toString()).toBe(TEXT);
+    await act(async () => enter(host.querySelector(`.cm-cite-dot[data-cite="${B}"]`)!));
+    expect(opened[2]).toMatchObject({ label: B });
+    await act(async () => view.dispatch({ selection: { anchor: token } }));
+    await act(async () => enter(view.contentDOM));
+    expect(opened).toHaveLength(3);
+    await act(async () => getEditor("s1", "source")!.applyText(TEXT));
 
     await act(async () => getEditor("s1", "source")!.applyText(TEXT.replace("This sentence is not on the page.", QUOTE)));
     await wait(320);

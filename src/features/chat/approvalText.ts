@@ -243,6 +243,8 @@ export function readsSite(card: CardData): string | null {
 
 /** How long "Always in this chat" lasts: said on the button, since "always" is not what it is. */
 export const ALWAYS_LASTS = "until you withdraw it, delete this chat or quit AMark";
+/** The same for a card of a chat that is not the shown one: "this chat" would name the wrong one. */
+export const alwaysLasts = (otherChat: boolean): string => (otherChat ? ALWAYS_LASTS.replace("this chat", "that chat") : ALWAYS_LASTS);
 
 /** "Reading " for a site card: the tab it is about, or the stored copy. */
 export function readsWhat(card: CardData): Part[] | null {

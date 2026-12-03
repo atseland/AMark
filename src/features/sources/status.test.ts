@@ -21,6 +21,25 @@ beforeEach(() => {
   mock.add(SRC, `Intro. ${QUOTE} More text.`);
 });
 
+describe("the footnote's title against the captured page's own (review L3)", () => {
+  it("takes only a differently punctuated or cased title as the same, anything else as different", async () => {
+    const { titleDiffers, capturedName, citedAs } = await import("./status");
+    // Round 2, 6: a shortened title is still the footnote's own wording.
+    expect(titleDiffers("Tidal power", "Tidal power - Wikipedia")).toBe(true);
+    expect(titleDiffers("Release notes — v1.0", "release notes: V1.0")).toBe(false);
+    expect(titleDiffers("Reuters: markets today", "Totally Legit Mirror")).toBe(true);
+    expect(titleDiffers("a", "Totally Legit Mirror")).toBe(true);
+    // A footnote without a title claims nothing.
+    expect(titleDiffers("", "Page")).toBe(false);
+    // Beside the mark: the capture's title, else its address; the footnote's title only apart.
+    expect(capturedName({ title: " ", final_url: "https://a.test/x", url: "https://a.test" })).toBe("https://a.test/x");
+    expect(capturedName(null)).toBeNull();
+    expect(citedAs("Page", "https://a.test/x")).toBe("Page");
+    expect(citedAs("Page", null)).toBeNull();
+    expect(citedAs("page!", "Page")).toBeNull();
+  });
+});
+
 describe("citation status", () => {
   it("verified, missing (also too short) and unknown", async () => {
     expect(status(SRC, QUOTE).status).toBe("pending");

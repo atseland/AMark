@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A6 Agent in browser, request waiting</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win w1280">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saving</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<button class="chip wait"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8M4 14h8M5 2c0 4 6 4 6 12M11 2c0 4-6 4-6 12"/></svg>Waiting for you 8:12</button>
+<span class="seg" aria-label="Panels"><button aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button><button class="on">Margin 2</button><button class="on">Web</button><button>Chat</button></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+<button aria-label="Sources"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></svg></button>
+</nav>
+<div class="center">
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context.</p>
+<h2>Requirements</h2>
+<ul>
+<li>Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li><del>Agents should try to keep context small.</del> <ins class="ag">Agents MUST keep loaded specs under 40k tokens and list the files they dropped.</ins><span class="tag ag">A1</span></li>
+<li>Chunks are 800 tokens with 100 overlap<ins class="ag">, counted with the active model's tokenizer</ins><span class="tag ag">A2</span>.</li>
+</ul>
+<h2>Precedence</h2>
+<p>When two specs disagree, the newer one wins.</p>
+<h2>Open questions</h2>
+<ul><li>Who approves changes to this file?</li></ul>
+</article>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="row">
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>edit A1, A2</span>
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>read page <span class="mono">evals.acme.dev</span></span>
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8M4 14h8M5 2c0 4 6 4 6 12M11 2c0 4-6 4-6 12"/></svg>click Export results</span>
+<span class="sp"></span><button class="b ic" aria-label="Expand chat"><svg class="i" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></button>
+</div>
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<span class="mut" style="white-space: nowrap">Working…</span>
+<input type="text" aria-label="Message to agent" placeholder="Follow-up (Enter queues it)">
+<button class="b p"><svg class="i" viewBox="0 0 16 16"><path d="M4 4h8v8H4z"/></svg>Stop</button>
+</div>
+</div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed to markers">
+<button style="margin-top: 150px"><span class="tag ag">A1</span></button>
+<button><span class="tag ag">A2</span></button>
+<span class="sp"></span>
+<button aria-label="Expand review margin"><svg class="i" viewBox="0 0 16 16"><path d="M10 4l-4 4 4 4"/></svg>2</button>
+</aside>
+<aside class="pane" aria-label="Browser">
+<div class="hd" style="padding: 5px 8px">
+<button class="tab on mono">1 Retrieval suite <span class="st"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8M4 14h8M5 2c0 4 6 4 6 12M11 2c0 4-6 4-6 12"/></svg>waiting</span></button>
+<button class="tab mono">2 acme/indexer <span class="st">read</span></button>
+<button class="b ic q" aria-label="New tab">+</button>
+<span class="sp"></span>
+<button class="b ic" aria-label="Close browser"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="hd">
+<button class="b ic" aria-label="Back"><svg class="i" viewBox="0 0 16 16"><path d="M10 4l-4 4 4 4"/></svg></button>
+<button class="b ic" aria-label="Forward"><svg class="i" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg></button>
+<span class="url">evals.acme.dev/suites/retrieval</span>
+<button class="b">Capture as source</button>
+</div>
+<div class="webpage">
+<div class="mut mono" style="font-size: 11.5px">Acme evals · a made-up page for this mockup</div>
+<h3>Retrieval suite</h3>
+<p style="margin: 0">Pass rate by loaded context size, latest run.</p>
+<table>
+<tr><th>Context</th><th>Pass rate</th></tr>
+<tr><td>20k tokens</td><td>[RATE]</td></tr>
+<tr><td>40k tokens</td><td>[RATE]</td></tr>
+<tr><td>80k tokens</td><td>[RATE]</td></tr>
+</table>
+<div class="row"><button class="b p target">Export results</button><span class="tag ag">agent wants to click</span></div>
+</div>
+<section class="card wait" style="margin: 10px; border-radius: 8px">
+<div class="row h"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h8M4 14h8M5 2c0 4 6 4 6 12M11 2c0 4-6 4-6 12"/></svg>Waiting for you · higher risk<span class="sp"></span>8:12</div>
+<div class="meter"><i style="width: 91%"></i></div>
+<div>Click <b>Export results</b> in tab 1 · risk medium, downloads a file</div>
+<div class="row">
+<button class="b">Allow<kbd>⌘↵</kbd></button>
+<button class="b">Always in this chat: click “Export results”<kbd>⇧⌘↵</kbd></button>
+<button class="b">Deny<kbd>Esc</kbd></button>
+</div>
+</section>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (policy.toml)</span><span class="sp"></span><span>16.0k tokens</span><span>Agent: working · 1 request</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"narrow":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return { mode: (this.props.dark ? 'dark ' : '') + (this.props.narrow ? 'w1280' : '') };
+}
+}
+</script>
+</body>
+</html>

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { revealScroll, rovingTarget } from "./strip";
+import { keysOf, matchesKey } from "../app/keymap";
+
+/** ⌥⇧← / ⌥⇧→ on a focused tab (the registry's second keys of `tab_move_left` / `tab_move_right`). */
+export function moveStep(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): -1 | 1 | 0 {
+  if (keysOf("tab_move_left").slice(1).some((k) => matchesKey(e, k))) return -1;
+  if (keysOf("tab_move_right").slice(1).some((k) => matchesKey(e, k))) return 1;
+  return 0;
+}
 
 /** Sent to a focused tab (or something inside it) by the close-tab command. */
 export const CLOSE_TAB_EVENT = "amark:close-tab";
@@ -28,6 +36,7 @@ export function useTabStrip({
   activate,
   close,
   marked = null,
+  move,
 }: {
   keys: readonly string[];
   active: string | null;
@@ -36,14 +45,16 @@ export function useTabStrip({
   /** A tab that asks to be seen (the agent is at it). It wins over the active one until the user
    * activates a tab; where both fit, both are shown. */
   marked?: string | null;
+  /** Moves a tab one place (⌥⇧← / ⌥⇧→ on the focused tab); the focus stays on it. */
+  move?: (key: string, step: -1 | 1) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState<Overflow>(NONE);
   const [focused, setFocused] = useState<string | null>(null);
   const joined = keys.join("\n");
   // The latest props, for handlers that outlive a render (closing is asynchronous).
-  const now = useRef({ keys, activate, close });
-  now.current = { keys, activate, close };
+  const now = useRef({ keys, activate, close, move });
+  now.current = { keys, activate, close, move };
 
   const wrapper = useCallback(
     (key: string) => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-strip-key]") ?? []).find((e) => e.dataset.stripKey === key),
@@ -152,7 +163,19 @@ export function useTabStrip({
     tabIndex: key === stop ? 0 : -1,
     "aria-selected": key === active,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
-      if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target !== e.currentTarget) return;
+      const step = moveStep(e);
+      if (step && now.current.move) {
+        e.preventDefault();
+        now.current.move(key, step);
+        // The tab is drawn in its new place: it keeps the keyboard and stays on screen.
+        setTimeout(() => {
+          focusTab(key);
+          reveal(key);
+        }, 0);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const to = rovingTarget(e.key, now.current.keys.indexOf(key), now.current.keys.length);
       if (to !== null) {
         e.preventDefault();

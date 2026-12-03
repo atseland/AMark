@@ -1,6 +1,6 @@
 [package]
 name = "amark"
-version = "0.1.1"
+version = "0.2.0"
 description = "AMark: a Markdown editor with a browser and an agent"
 license = "MIT"
 edition = "2021"
@@ -59,7 +59,7 @@ caseless = "0.2.2"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLAuthenticationChallenge", "NSURLCredential", "NSURLProtectionSpace", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSValue"] }
-objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSImageRep", "NSWindow", "NSResponder", "NSView", "NSEvent", "NSTextInputClient", "NSTextInputContext", "NSGraphicsContext", "NSApplication"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSImageRep", "NSWindow", "NSButton", "NSControl", "NSResponder", "NSView", "NSEvent", "NSTextInputClient", "NSTextInputContext", "NSGraphicsContext", "NSApplication"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKDownload", "WKDownloadDelegate", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKUIDelegate", "WKSecurityOrigin", "WKFindConfiguration", "WKFindResult", "WKPreferences", "WKWebViewConfiguration", "WKOpenPanelParameters"] }
 
 [dev-dependencies]

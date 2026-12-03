@@ -11,7 +11,7 @@ export function LoadFailurePage({ failure, canGoBack, onRetry }: { failure: Brow
         </div>
         <h2 className="text-[14px] font-semibold text-heading">This page could not be loaded</h2>
         <p className="text-[12.5px] leading-relaxed break-words text-fg">{failure.reason}</p>
-        <p data-testid="load-failure-url" className="max-h-20 w-full overflow-auto font-mono text-[11.5px] break-all text-muted">
+        <p data-testid="load-failure-url" className="max-h-20 w-full overflow-auto font-mono text-[12px] break-all text-muted">
           {failure.url}
         </p>
         <div className="mt-1 flex flex-wrap justify-center gap-1.5">

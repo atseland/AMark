@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A22 Dialogs in this layout: Export</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win" style="position: relative">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+</nav>
+<span class="sp"></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button class="on" aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<div class="center">
+<div class="bar">
+<span class="h">3 / 10</span>
+<span class="tag ag">A 7</span><span class="tag yo">Y 2</span><span class="tag ou">O 1</span><span class="tag">C 3</span>
+<span class="vr"></span>
+<span class="h">1 of 10 decided</span>
+<button class="b p">Accept remaining 9</button>
+</div>
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context <ins class="yo">before they act</ins><span class="tag yo">Y1</span>.</p>
+<h2>Requirements</h2>
+<ul>
+<li>Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li><del>Agents should try to keep context small.</del> <ins class="ag">Agents MUST keep loaded specs under 40k tokens and list the files they dropped.</ins><span class="tag ag">A3</span></li>
+</ul>
+</article>
+</main>
+</div>
+<aside class="lane" aria-label="Review margin">
+<section class="card" style="margin-top: 62px">
+<div class="row"><span class="tag yo">Y1</span><span class="h">Inserted 3 words</span></div>
+</section>
+<section class="card" style="margin-top: 36px">
+<div class="row"><span class="tag ag">A3</span><span class="h">Replaced rule</span></div>
+</section>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span class="sp"></span><span>Agent: done</span></footer>
+<div style="position: absolute; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center">
+<section class="card" aria-label="Export" style="width: 460px; padding: 16px; gap: 12px; box-shadow: 0 16px 48px rgba(0,0,0,.3); font-size: 13px">
+<div class="row"><span class="h" style="font-size: 15px">Export</span><span class="mono mut">retrieval.md</span></div>
+<div class="h">Format</div>
+<span class="seg" style="align-self: flex-start"><button class="on">Word (.docx)</button><button>PDF</button><button>HTML</button></span>
+<div class="h">Include</div>
+<label class="row" style="flex-wrap: nowrap; align-items: flex-start"><input type="checkbox" checked><span><b>Comments</b> (3)<br><span class="mut">Word comments with author, date and replies.</span></span></label>
+<label class="row" style="flex-wrap: nowrap; align-items: flex-start"><input type="checkbox" checked><span><b>Track changes</b> (9 pending)<br><span class="mut">Insertions and deletions as Word tracked changes.</span></span></label>
+<div class="q row" style="flex-wrap: nowrap"><svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg><span>9 changes are not decided. With Track changes off, the export shows the text as it is now, undecided changes included.</span></div>
+<div class="row" style="justify-content: flex-end"><button class="b">Cancel<kbd>Esc</kbd></button><button class="b p">Export…</button></div>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

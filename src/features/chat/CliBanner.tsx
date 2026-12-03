@@ -9,7 +9,7 @@ import { useChat } from "./store";
 export const LOGIN_COMMAND = CLAUDE.loginCommand;
 export const INSTALL_URL = CLAUDE.installUrl;
 
-function Command({ text }: { text: string }) {
+export function Command({ text, word = "Copy", className = "mt-1" }: { text: string; word?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   const code = useRef<HTMLElement>(null);
   const copy = async () => {
@@ -24,10 +24,10 @@ function Command({ text }: { text: string }) {
     }
   };
   return (
-    <div className="mt-1 flex items-center gap-1.5">
+    <div className={`flex items-center gap-1.5 ${className}`}>
       <code ref={code} className="min-w-0 flex-1 rounded bg-[var(--code-bg)] px-2 py-1 font-mono text-[12px] [overflow-wrap:anywhere] select-text">{text}</code>
-      <button type="button" data-testid="chat-cli-copy" onClick={() => void copy()} className="min-h-6 shrink-0 rounded border border-control bg-bg px-2 text-[12px] hover:bg-hover">
-        <span role="status">{copied ? "Copied" : "Copy"}</span>
+      <button type="button" data-testid="chat-cli-copy" onClick={() => void copy()} className="am-btn">
+        <span role="status">{copied ? "Copied" : word}</span>
       </button>
     </div>
   );

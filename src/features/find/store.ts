@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { activeDoc } from "../../stores/documents";
 import { useSettings } from "../../stores/settings";
 import { getEditor } from "../editor/formatCommands";
+import { READING_VERSION, viewingVersion } from "../versions/store";
+import { useUi } from "../../stores/ui";
 import { DEFAULT_FLAGS, normaliseFlags, type FindFlags } from "./model";
 import type { FindAdapter, FindStatus } from "./types";
 
@@ -24,6 +26,16 @@ interface FindState {
   step: (dir: 1 | -1) => void;
   replaceOne: () => void;
   replaceEvery: () => void;
+}
+
+/**
+ * Replacing writes into the live text, which an old version hides while it is read: refused then,
+ * also from a Find panel that was open before the version was (M9 review fixes, round 2, 3).
+ */
+function readOnlyNow(): boolean {
+  if (!viewingVersion(activeDoc()?.id)) return false;
+  useUi.getState().notify(READING_VERSION, "error");
+  return true;
 }
 
 /** The find adapter of the editor the user is looking at. */
@@ -74,10 +86,12 @@ export const useFind = create<FindState>((set, get) => ({
     if (a) set({ status: dir === 1 ? a.next() : a.prev(), message: "" });
   },
   replaceOne: () => {
+    if (readOnlyNow()) return;
     const a = activeFindAdapter();
     if (a) set({ status: a.replaceCurrent(get().replacement), message: "" });
   },
   replaceEvery: () => {
+    if (readOnlyNow()) return;
     const a = activeFindAdapter();
     if (!a) return;
     const n = a.replaceAll(get().replacement);

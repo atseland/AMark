@@ -9,11 +9,14 @@ import { newFile } from "./fileActions";
 import { FileTree } from "./FileTree";
 import { runCommand } from "../../app/commands";
 import { ChangedFiles } from "../git/ChangedFiles";
+import { useWaitingFiles } from "../review/toReview";
+import { useFilesView } from "./filesView";
+import { ToReview } from "./ToReview";
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section className="pb-2" aria-label={title}>
-      <div className="flex items-center px-3 pt-2 pb-1 text-[11px] uppercase tracking-wide text-faint">
+      <div className="flex items-center px-3 pt-2 pb-1 text-[12px] uppercase tracking-wide text-faint">
         <h3 className="flex-1">{title}</h3>
         {action}
       </div>
@@ -51,6 +54,8 @@ export function FilesTab() {
   const openFile = useDocuments((s) => s.openFile);
   const openDraft = useDocuments((s) => s.openDraft);
   const openDocs = useDocuments((s) => s.docs);
+  const view = useFilesView((s) => s.view);
+  const waiting = useWaitingFiles().length;
 
   const draftsClosed = drafts.filter((d) => !openDocs.some((o) => o.id === d.id));
   const deleteDraft = async (id: string, title: string) => {
@@ -60,34 +65,51 @@ export function FilesTab() {
   };
 
   return (
-    <div>
-      {folder && tree ? (
+    <div className="flex h-full min-h-0 flex-col">
+      {folder && tree && (
         <>
-          <div className="flex h-8 items-center gap-1 px-2">
-            <Icon name="folder" size={14} className="shrink-0 text-muted" />
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium" title={folder}>
+          <div className="flex h-9 shrink-0 items-center gap-0.5 pr-1 pl-2.5">
+            <h2 className="min-w-0 flex-1 truncate text-[12px] font-semibold" title={folder}>
               {basename(folder)}
-            </span>
-            <IconButton icon="newFile" title="New file" onClick={() => void newFile(folder)} />
-            <IconButton icon="refresh" title="Refresh file list" onClick={() => void refreshTree()} />
-            <IconButton icon="close" title="Close folder" onClick={closeFolder} />
+            </h2>
+            <IconButton icon="newFile" size={14} className="!h-6 !w-6" title="New file" onClick={() => void newFile(folder)} />
+            <IconButton icon="refresh" size={14} className="!h-6 !w-6" title="Refresh file list" onClick={() => void refreshTree()} />
+            <IconButton icon="close" size={12} className="!h-6 !w-6" title="Close folder" onClick={closeFolder} />
           </div>
-          <ChangedFiles />
-          <FileTree root={tree} />
-          {truncated && <p className="px-3 py-2 text-[11.5px] text-faint">Showing the first files only: this folder is very large.</p>}
+          <div className="flex shrink-0 items-center gap-2 px-2.5 pb-1">
+            <div className="am-seg" role="group" aria-label="Files shown">
+              <button type="button" aria-pressed={view === "all"} data-testid="files-all" onClick={() => useFilesView.getState().setView("all")}>
+                All files
+              </button>
+              <button type="button" aria-pressed={view === "review"} data-testid="files-review" onClick={() => useFilesView.getState().setView("review")}>
+                To review <span className="tabular-nums">{waiting}</span>
+              </button>
+            </div>
+          </div>
+          {view === "all" && (
+            <div aria-hidden className="shrink-0 px-2.5 text-right text-[12px] text-faint">
+              mode
+            </div>
+          )}
         </>
-      ) : (
-        <div className="px-3 pt-3">
-          <button
-            type="button"
-            onClick={() => runCommand("open_folder")}
-            disabled={loading}
-            className="w-full rounded-md border border-control bg-bg py-1.5 text-[12.5px] hover:bg-hover"
-          >
-            Open folder…
-          </button>
-        </div>
       )}
+      {folder && tree && view === "review" ? (
+        <ToReview folder={folder} tree={tree} />
+      ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {folder && tree ? (
+          <>
+            <FileTree root={tree} />
+            {truncated && <p className="px-2.5 py-2 text-[12px] text-faint">Showing the first files only: this folder is very large.</p>}
+            <ChangedFiles />
+          </>
+        ) : (
+          <div className="px-2.5 pt-3">
+            <button type="button" onClick={() => runCommand("open_folder")} disabled={loading} className="am-btn w-full">
+              Open folder…
+            </button>
+          </div>
+        )}
 
       {!folder && recentFolders.length > 0 && (
         <Section
@@ -131,6 +153,13 @@ export function FilesTab() {
             return <Row key={d.id} label={title} removeLabel={`Delete draft ${title}`} onClick={() => void openDraft(d.id)} onRemove={() => void deleteDraft(d.id, title)} />;
           })}
         </Section>
+      )}
+      </div>
+      )}
+      {folder && tree && view === "all" && (
+        <p className="shrink-0 px-2.5 py-2 text-[12px] text-faint" data-testid="mode-legend">
+          D direct · A audit · P propose · C comment
+        </p>
       )}
     </div>
   );

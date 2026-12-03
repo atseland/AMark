@@ -40,7 +40,7 @@ export function About() {
           {readme === null ? "Read the README" : "Hide the README"}
         </button>
       </div>
-      <p className="mt-1.5 text-[11.5px] text-faint">Diagnostics hold versions, counts and the recent log, never document text.</p>
+      <p className="mt-1.5 text-[12px] text-faint">Diagnostics hold versions, counts and the recent log, never document text.</p>
       {readme !== null && (
         <div className="mt-4 border-t border-line pt-3 text-[12.5px] text-fg" data-testid="readme">
           <Markdown text={readme} />

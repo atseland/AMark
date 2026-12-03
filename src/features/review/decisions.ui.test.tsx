@@ -20,11 +20,13 @@ vi.mock("../../lib/ipc", () => ({
 }));
 vi.mock("../git/ipc", () => ({ gitIpc: { repo: async () => ({ root: "/p", trusted: false }), log: async () => null, fileState: async () => null, refs: async () => [] } }));
 
-const { Drawer } = await import("../panels/Drawer");
-const { DocBanners } = await import("./Banners");
+const { ReviewBar } = await import("./ReviewBar");
+const { ReviewMargin } = await import("../margin/ReviewMargin");
+const { startSession, syncSession, useSession } = await import("./session");
+const { VersionsPanel } = await import("../versions/VersionsPanel");
+const { ConflictCard } = await import("../margin/ConflictCard");
 const { PolicyBanner } = await import("../policy/PolicyBanner");
 const { useDocuments } = await import("../../stores/documents");
-const { useLayout } = await import("../../stores/layout");
 const { usePolicy } = await import("../policy/store");
 const { computeChanges } = await import("./changes");
 const { lanesInit } = await import("./lanes");
@@ -55,12 +57,16 @@ const click = async (el: Element, id: string) => {
   await wait();
 };
 
+startSession();
+
 function seed(over: Record<string, unknown> = {}) {
+  useSession.setState({ byDoc: {} });
   useDocuments.setState({ docs: [doc], activeId: "d" });
   const { changes } = computeChanges({ baseline: BASE, current: NOW, originOf: (f) => (f === 0 ? "agent" : "in-app") });
   useReview.setState({
     byDoc: { d: { docId: "d", path: doc.path, baseline: BASE, origin: { kind: "file", ref: null, label: null }, lanes: lanesInit(NOW.length), changes, focusedId: null, conflict: null, missing: false, audit: null, auditProblem: null, rev: 1, loaded: true, ...over } },
   });
+  syncSession("d");
 }
 
 afterEach(async () => {
@@ -68,44 +74,58 @@ afterEach(async () => {
   unmount = null;
 });
 
-describe("review list", () => {
-  it("names who changed what, without ids or kinds, and its rows can be reached by keyboard", async () => {
-    useLayout.getState().setDrawerTab("review");
+/** The conflict's item, as the review numbers it. */
+const conflictItem = () => useSession.getState().byDoc.d!.items.find((x) => x.kind === "conflict") as never;
+const inBody = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+describe("review cards and bar", () => {
+  it("name who changed what, without ids or kinds, and each card's tag can be reached by keyboard", async () => {
     seed();
-    const el = await render(<Drawer />);
-    expect([...el.querySelectorAll('[data-testid="change-origin"]')].map((x) => x.textContent)).toEqual(["Agent", "You"]);
-    const row = by(el, "review-row")!;
-    expect(row.textContent).not.toMatch(/ch1|replace|in-app/);
-    expect(row.querySelector('button[data-testid="review-show"]')!.getAttribute("aria-label")).toMatch(/Agent: removed .*One.*added .*Uno/);
-    expect(by(el, "review-legend")).not.toBeNull();
-    expect(el.textContent).not.toContain("Set baseline");
-    expect(by(el, "git-off")?.textContent).toContain("Git features are off for this repository");
+    const el = await render(<ReviewMargin doc={doc} />);
+    const cards = [...el.querySelectorAll<HTMLElement>('[data-testid="change-card"]')];
+    expect(cards.map((c) => c.querySelector("button.am-tag")!.textContent)).toEqual(["A1", "Y2"]);
+    expect(cards[0]!.textContent).not.toMatch(/ch1|in-app/);
+    expect(cards[0]!.getAttribute("aria-label")).toMatch(/Agent change 1, replaced text\. Replaced text: removed .*One.*added .*Uno/);
+    expect(cards[0]!.querySelector("button.am-tag")!.getAttribute("aria-label")).toBe("Agent change 1, replaced text: show it");
+    expect(el.textContent).toContain("Git features are off for this repository");
   });
 
   it("asks before rejecting everything, with the number of changes and how many are the user's", async () => {
-    useLayout.getState().setDrawerTab("review");
     seed();
-    const el = await render(<Drawer />);
-    await click(el, "reject-all");
-    expect(by(el, "reject-all-confirm")!.textContent).toContain("Revert all 2 changes, 1 of them with your own typing?");
-    expect(document.activeElement).toBe(by(el, "reject-all-confirm-no"));
-    await click(el, "reject-all-confirm-no");
-    expect(by(el, "reject-all-confirm")).toBeNull();
+    const el = await render(<ReviewBar doc={doc} />);
+    expect(by(el, "bar-decided")!.textContent).toBe("0 of 2 decided");
+    expect(by(el, "accept-all")!.textContent).toBe("Accept remaining 2");
+    await click(el, "reject-all-bar");
+    expect(inBody("reject-all-confirm")!.textContent).toContain("Revert all 2 changes in a.md, 1 of them with your own typing?");
+    await act(async () => inBody("reject-all-confirm-no")!.querySelector("button")!.click());
+    expect(inBody("reject-all-confirm")).toBeNull();
     expect(getReview("d")!.changes).toHaveLength(2);
   });
 
+  it("M9 review fixes 10: the author buttons count what is still open, and go away with the last one", async () => {
+    seed();
+    const { noteDecided } = await import("./session");
+    const agent = getReview("d")!.changes[0]!;
+    // The agent's change is decided: the tally still counts it, the button has nothing to go to.
+    noteDecided("d", [agent.id]);
+    useReview.setState((s) => ({ byDoc: { d: { ...s.byDoc.d!, changes: s.byDoc.d!.changes.slice(1), rev: s.byDoc.d!.rev + 1 } } }));
+    syncSession("d");
+    const el = await render(<ReviewBar doc={doc} />);
+    expect(by(el, "bar-decided")!.textContent).toBe("1 of 2 decided");
+    expect(by(el, "bar-count-A")).toBeNull();
+    expect(by(el, "bar-count-Y")!.textContent).toBe("Y 1");
+  });
+
   it("has no accept or reject all without changes", async () => {
-    useLayout.getState().setDrawerTab("review");
-    seed({ changes: [] });
-    const el = await render(<Drawer />);
+    seed({ changes: [], conflict: { theirs: "Uno!\n\nTwo.\n\nTres.\n", at: "1" } });
+    const el = await render(<ReviewBar doc={doc} />);
     expect(by(el, "accept-all")).toBeNull();
-    expect(by(el, "reject-all")).toBeNull();
+    expect(by(el, "reject-all-bar")).toBeNull();
   });
 
   it("deletes a version only after a confirmation", async () => {
-    useLayout.getState().setDrawerTab("versions");
     seed();
-    const el = await render(<Drawer />);
+    const el = await render(<VersionsPanel />);
     await click(el, "version-delete");
     expect(h.deleted).toEqual([]);
     expect(by(el, "version-delete-confirm")!.textContent).toContain("cannot be undone");
@@ -115,14 +135,15 @@ describe("review list", () => {
 });
 
 describe("conflict card", () => {
-  it("shows both texts and puts no weight on either choice", async () => {
-    seed({ conflict: { theirs: "Uno!\n\nTwo.\n\nTres.\n", at: "" } });
-    const el = await render(<DocBanners doc={doc} />);
+  it("shows both versions of the passage and says where the other one goes", async () => {
+    seed({ changes: [], conflict: { theirs: "Uno!\n\nTwo.\n\nTres.\n", at: "1" } });
+    const el = await render(<ConflictCard doc={doc} item={conflictItem()} selected={false} narrow={false} />);
     const card = by(el, "conflict-card")!;
-    expect(by(card, "conflict-diff")!.textContent).toContain("Two.");
-    for (const id of ["conflict-theirs", "conflict-mine"]) expect(by(card, id)!.className).not.toContain("bg-primary");
-    expect(card.textContent).toContain("Use the version on disk");
-    expect(card.textContent).toContain("Keep my version");
+    expect(by(card, "conflict-disk")!.textContent).toContain("Uno!");
+    expect(by(card, "conflict-yours")!.textContent).toContain("Uno.");
+    expect(by(card, "conflict-theirs")!.textContent).toBe("Use the version on disk");
+    expect(by(card, "conflict-mine")!.textContent).toBe("Keep my version");
+    expect(card.textContent).toContain("The text you don't keep is saved in Versions");
     expect(card.textContent).not.toMatch(/theirs|mine/i);
   });
 });

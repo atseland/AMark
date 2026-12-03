@@ -194,7 +194,7 @@ function Open() {
       className="flex h-[600px] max-h-[calc(100vh-24px)] w-[700px] max-w-[94vw] overflow-hidden rounded-lg border border-line bg-bg shadow-2xl"
     >
       <nav ref={nav} className="w-40 shrink-0 overflow-y-auto border-r border-line bg-sidebar p-2 pt-4 max-[700px]:w-28" aria-label="Settings sections">
-        <div className="px-2 pb-2 text-[11px] uppercase tracking-wide text-faint">Settings</div>
+        <div className="px-2 pb-2 text-[12px] uppercase tracking-wide text-faint">Settings</div>
         {SECTIONS.map((s, i) => (
           <button
             key={s.id}
@@ -204,7 +204,7 @@ function Open() {
             data-autofocus={section === s.id || undefined}
             onClick={() => openSettings(s.id)}
             onKeyDown={(e) => onKey(e, i)}
-            className={`mb-0.5 block h-7 w-full rounded px-2.5 text-left text-[13px] ${section === s.id ? "bg-selected font-medium" : "hover:bg-hover"}`}
+            className={`mb-0.5 block h-7 w-full rounded px-2.5 text-left text-[13px] ${section === s.id ? "bg-selected font-medium shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-hover"}`}
           >
             {s.label}
           </button>

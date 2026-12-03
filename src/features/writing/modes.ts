@@ -7,6 +7,10 @@ export const typewriterOn = (): boolean => useSettings.getState().prefs.typewrit
 export function toggleFocus(): void {
   void useSettings.getState().update({ focus_mode: !focusOn() });
 }
+/** Something the user asked for lies outside the document: focus mode ends. */
+export function leaveFocusMode(): void {
+  if (focusOn()) toggleFocus();
+}
 export function toggleTypewriter(): void {
   void useSettings.getState().update({ typewriter_mode: !typewriterOn() });
 }

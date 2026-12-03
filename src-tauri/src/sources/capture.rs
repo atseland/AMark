@@ -66,6 +66,11 @@ pub(super) fn new_capture(page: PageText, requested: Option<String>, by: Capture
 /// Captures the page of `tab` (default: the active one). `may_read` is asked about the page's site
 /// before anything is read and again about the page the text came from.
 pub async fn capture_tab(app: &AppHandle, tab: Option<u32>, by: CapturedBy, may_read: MayRead) -> Result<Source, String> {
+    capture_tab_for(app, tab, by, may_read, None).await
+}
+
+/// [`capture_tab`] for the chat `session`: the tab's mark while it reads is that chat's.
+pub async fn capture_tab_for(app: &AppHandle, tab: Option<u32>, by: CapturedBy, may_read: MayRead, session: Option<&str>) -> Result<Source, String> {
     let (id, url) = crate::browser::tab_page(app, tab)
         .await
         .ok_or_else(|| format!("There is no tab {}. browser_get_state lists the open tabs.", tab.map_or_else(|| "open".to_owned(), |t| t.to_string())))?;
@@ -73,7 +78,7 @@ pub async fn capture_tab(app: &AppHandle, tab: Option<u32>, by: CapturedBy, may_
     if !may_read(&site) {
         return Err(not_allowed(&site));
     }
-    let _using = (by == CapturedBy::Agent).then(|| crate::browser::agent_uses(app, id, crate::browser::AgentUse::Reading));
+    let _using = (by == CapturedBy::Agent).then(|| crate::browser::agent_uses(app, id, crate::browser::AgentUse::Reading, session));
     automation::settle_load(app, id).await;
     if let Some(waiting) = crate::browser::auth_pending(app, id) {
         return Err(format!("The page cannot be captured yet: {waiting}."));

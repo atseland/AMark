@@ -5,17 +5,18 @@
  */
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { usePanelBadges, type PanelBadge } from "../../stores/panelBadges";
-import type { PanelId } from "../../stores/panelFit";
+import type { PanelId } from "../../stores/layout";
 import { headline, partsText } from "./approvalText";
 import { pendingCount, type PendingByChat } from "./queue";
+import { seenAt } from "./seen";
 import type { ChatItem } from "./types";
 
 export const TITLE = "AMark";
 export const WAITING_TITLE = "AMark — Waiting for you";
 
-/** How many things wait for the user: waiting panel badges, and the changes counted on the drawer. */
+/** How many things wait for the user: waiting panel badges, and the changes counted on the margin. */
 export function waitingWeight(badges: Partial<Record<PanelId, PanelBadge>>): number {
-  return (Object.entries(badges) as Array<[PanelId, PanelBadge]>).reduce((n, [id, b]) => n + (b.waiting ? Math.max(b.count ?? 1, 1) : id === "drawer" ? (b.count ?? 0) : 0), 0);
+  return (Object.entries(badges) as Array<[PanelId, PanelBadge]>).reduce((n, [id, b]) => n + (b.waiting ? Math.max(b.count ?? 1, 1) : id === "margin" ? (b.count ?? 0) : 0), 0);
 }
 
 export interface WindowSignals {
@@ -89,6 +90,7 @@ export function startWaiting(chat: ChatLike, signals?: WindowSignals): () => voi
     }
     for (const [sid, ids] of Object.entries(s.pending)) {
       for (const id of ids) {
+        seenAt(id);
         if (announced.has(id)) continue;
         const item = s.items[sid]?.find((i) => i.approvalId === id);
         // Its transcript may still be on the way; then the next change brings it.

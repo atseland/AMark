@@ -8,12 +8,13 @@ import { activeDoc, docTitle, useDocuments, type Doc } from "../stores/documents
 import { addCommentToText, replyInText, resolveInText } from "../features/comments/actions";
 import { gateAccept, gateWrite, proposeText } from "./policyGate";
 import { addCommentRaw, addReplyRaw, contextAround, deleteCommentRaw, findAnchor, nowIso, parseComments, visibleText } from "../features/comments/markers";
-import { acceptAll, acceptChange, recompute, rejectAll, rejectChange, rejectedText, setBaseline } from "../features/review/service";
+import { acceptAll, acceptChange, decisionOf, recompute, rejectAll, rejectChange, rejectedText, setBaseline, takeLeftBehind } from "../features/review/service";
+import { decisionPrint, decisionSet } from "../features/review/footnotes";
 import { getReview } from "../features/review/store";
-import { needsApprovalFresh } from "../features/review/decide";
+import { decisionReply, needsApprovalFresh } from "../features/review/decide";
 import { modeOf } from "../features/policy/store";
 import { loadVersions, restoreVersion, saveVersion, versionLabel } from "../features/versions/store";
-import { NO_CTX, resolvePath, type Args, type Handler } from "./handlers";
+import { editNote, NO_CTX, resolvePath, type Args, type Handler } from "./handlers";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -104,7 +105,10 @@ const restore_version: Handler = async (args, ctx = NO_CTX) => {
   const snap = await versionOf(d, id);
   ctx.throwIfCancelled();
   if ((await gateWrite(d, "restore_version")) === "propose") return proposeText(d, snap.content, `Restore saved version ${id} (${versionLabel(snap)})`);
-  await restoreVersion(d.id, id, () => ctx.throwIfCancelled());
+  // The agent's own edit (round 7, Fable A): a restore by an agent is never the user's text.
+  const noted = editNote(d, args);
+  await restoreVersion(d.id, id, () => ctx.throwIfCancelled(), `a:${noted.id}`);
+  await noted.store();
   return `Restored version ${id} into ${d.path}. The previous text was saved as a version first, and the restore is one undo step.`;
 };
 
@@ -183,10 +187,51 @@ const resolve_comment: Handler = async (args, ctx = NO_CTX) => {
 
 // ---- review ----
 
+/**
+ * What each list_changes showed: for each id, the prints of the set a decision on it takes (it and its
+ * `decided_with`). Every call is its own snapshot, named by a token the listed ids carry
+ * (`ch3-ab12cd@s7`), so two chats listing the same document never stand in for each other (round 4,
+ * item 4). accept_change / reject_change are refused when the set is not the one listed (round 3).
+ */
+const snapshots = new Map<string, { docId: string; prints: Map<string, string[]> }>();
+const MAX_SNAPSHOTS = 200;
+
+/** A token for a list nobody can guess or count on (round 5, item 3). */
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return `s${[...bytes].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const AGAIN = "Call list_changes again and use an id from that list.";
+
+/** A listed id: the change's id and the snapshot it was listed in (none for a bare id). */
+function splitId(id: string): { id: string; snap: string | null } {
+  const at = id.lastIndexOf("@");
+  return at < 0 ? { id, snap: null } : { id: id.slice(0, at), snap: id.slice(at + 1) };
+}
+
+/**
+ * The set the agent saw for `id`, from the list_changes that gave it. An id without its list, or of a
+ * list AMark no longer has (another document's, or dropped after 200 newer lists), is refused: what
+ * the agent saw cannot be known, so nothing is decided (round 5, item 3).
+ */
+function seenByAgent(docId: string, listedId: string): { id: string; seen: string[] } {
+  const { id, snap } = splitId(listedId);
+  if (snap === null) throw new Error(`Change ${listedId} does not say which list it came from. ${AGAIN}`);
+  const s = snapshots.get(snap);
+  const seen = s && s.docId === docId ? s.prints.get(id) : undefined;
+  if (!seen) throw new Error(`Change ${listedId} is not from a list of this document that AMark still has. ${AGAIN}`);
+  return { id, seen };
+}
+
 const list_changes: Handler = async (args) => {
   const d = await tracked(str(args, PATH));
   recompute(d.id);
   const r = getReview(d.id)!;
+  const snap = newToken();
+  snapshots.set(snap, { docId: d.id, prints: new Map(r.changes.map((c) => [c.id, decisionSet(r.changes, [c]).map(decisionPrint)])) });
+  if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value as string);
+  const listedId = (id: string) => `${id}@${snap}`;
   const text = current(d.id).text;
   const audit = r.audit;
   return {
@@ -206,16 +251,18 @@ const list_changes: Handler = async (args) => {
         }
       : {}),
     changes: r.changes.map((c) => ({
-      id: c.id,
+      id: listedId(c.id),
       kind: c.kind,
       origin: c.origin,
+      ...(c.unproven ? { writer_not_known: true } : {}),
       ...(audit && c.attribution ? { commits: c.attribution.commits, uncommitted: c.attribution.uncommitted } : {}),
       old_text: c.oldText,
       new_text: c.newText,
+      ...(c.partners?.length ? { decided_with: c.partners.map(listedId) } : {}),
       line: text.slice(0, c.curFrom).split("\n").length,
       context: contextAround(text, c.curFrom, c.curTo),
     })),
-    note: "Ids carry a hash of the hunk and its position: after any change to the document or baseline an old id is refused (\"changes moved\"); list the changes again.",
+    note: "Ids carry a hash of the hunk and its position: after any change to the document or baseline an old id is refused (\"changes moved\"); list the changes again. A change with decided_with is accepted or rejected together with those changes (they hold the other half of a footnote it adds). An id names this list (after the @): a decision takes the change as this list showed it, or is refused.",
   };
 };
 
@@ -223,17 +270,31 @@ const list_changes: Handler = async (args) => {
 const UNAPPROVED =
   "This file has text written outside AMark that the user has not approved. Only the user can approve or revert it, in the banner above the document; accepting it is refused.";
 
+/** What the decision left of a footnote, for the agent (round 4: said, never refused). */
+function leftWords(docId: string): string {
+  const w = takeLeftBehind(docId);
+  return w.length ? ` Note: ${w.join("; ")}.` : "";
+}
+
+/** The same for a proposed rejection, in its description: what the text would be left with (round 5, item 7). */
+function wouldLeave(docId: string): string {
+  const w = takeLeftBehind(docId).map((x) => x.replace(" now has ", " would then have "));
+  return w.length ? `. Note: ${w.join("; ")}` : "";
+}
+
 const accept_change: Handler = async (args, ctx = NO_CTX) => {
   const d = await tracked(str(args, PATH));
   const id = str(args, "id");
   if (!id) throw new Error("id is required (see list_changes).");
   ctx.throwIfCancelled();
   await gateAccept(d, "accept_change");
-  const c = getReview(d.id)?.changes.find((x) => x.id === id);
+  // Outside text that is not approved is refused first, whatever the id says.
+  const c = getReview(d.id)?.changes.find((x) => x.id === splitId(id).id);
   if (c && (await needsApprovalFresh(d.id, c))) throw new Error(UNAPPROVED);
+  const { id: plain, seen } = seenByAgent(d.id, id);
   ctx.throwIfCancelled();
-  acceptChange(d.id, id);
-  return `Accepted ${id}: it is now part of the baseline. Call list_changes again for fresh ids.`;
+  const set = acceptChange(d.id, plain, seen);
+  return `${decisionReply("Accepted", set.map((c) => c.id))}: now part of the baseline.${leftWords(d.id)} Call list_changes again for fresh ids.`;
 };
 
 const reject_change: Handler = async (args, ctx = NO_CTX) => {
@@ -241,10 +302,16 @@ const reject_change: Handler = async (args, ctx = NO_CTX) => {
   const id = str(args, "id");
   if (!id) throw new Error("id is required (see list_changes).");
   ctx.throwIfCancelled();
-  if ((await gateWrite(d, "reject_change")) === "propose") return proposeText(d, rejectedText(d.id, id), `Reject the change ${id} (revert it to the baseline text)`);
-  rejectChange(d.id, id);
+  const { id: plain, seen } = seenByAgent(d.id, id);
+  if ((await gateWrite(d, "reject_change")) === "propose") {
+    const along = decisionOf(d.id, [plain]).filter((c) => c.id !== plain).map((c) => c.id);
+    const text = rejectedText(d.id, plain, seen);
+    const left = wouldLeave(d.id);
+    return proposeText(d, text, (along.length ? `Reject the change ${plain} and ${along.join(" and ")} (the other half of a footnote it adds), reverting them to the baseline text` : `Reject the change ${plain} (revert it to the baseline text)`) + left);
+  }
+  const set = rejectChange(d.id, plain, seen);
   await sleep(40);
-  return `Rejected ${id}: the text was reverted (one undo step). Call list_changes again for fresh ids.`;
+  return `${decisionReply("Rejected", set.map((c) => c.id))}: the text was reverted (one undo step).${leftWords(d.id)} Call list_changes again for fresh ids.`;
 };
 
 const accept_all: Handler = async (args, ctx = NO_CTX) => {
@@ -253,16 +320,19 @@ const accept_all: Handler = async (args, ctx = NO_CTX) => {
   await gateAccept(d, "accept_all");
   if (await needsApprovalFresh(d.id)) throw new Error(UNAPPROVED);
   ctx.throwIfCancelled();
-  return `Accepted ${acceptAll(d.id)} change(s) in ${d.path}.`;
+  return `Accepted ${acceptAll(d.id)} change(s) in ${d.path}.${leftWords(d.id)}`;
 };
 
 const reject_all: Handler = async (args, ctx = NO_CTX) => {
   const d = await tracked(str(args, PATH));
   ctx.throwIfCancelled();
-  if ((await gateWrite(d, "reject_all")) === "propose") return proposeText(d, rejectedText(d.id, "all"), "Reject every pending change (revert to the baseline text)");
+  if ((await gateWrite(d, "reject_all")) === "propose") {
+    const text = rejectedText(d.id, "all");
+    return proposeText(d, text, `Reject every pending change (revert to the baseline text)${wouldLeave(d.id)}`);
+  }
   const n = rejectAll(d.id);
   await sleep(40);
-  return `Rejected ${n} change(s) in ${d.path}.`;
+  return `Rejected ${n} change(s) in ${d.path}.${leftWords(d.id)}`;
 };
 
 const set_baseline: Handler = async (args, ctx = NO_CTX) => {

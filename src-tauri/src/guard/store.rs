@@ -98,6 +98,9 @@ pub struct Proposal {
     /// Quotes from captured pages (M5c). Absent in proposals without any, and in older ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citations: Vec<ProposalCitation>,
+    /// The agent turn that proposed it (M9), when it came from a chat of AMark's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -119,6 +122,8 @@ pub struct Submission {
     pub current_text: Option<String>,
     /// `(source id, quote)`; verified against the captures when submitted.
     pub citations: Vec<(String, String)>,
+    /// The agent turn it belongs to; set by AMark, never taken from an MCP client.
+    pub turn: Option<String>,
 }
 
 #[derive(Debug)]
@@ -209,6 +214,7 @@ impl Submission {
             resubmit: a.get("resubmit").and_then(Value::as_bool).unwrap_or(false),
             current_text: a.get("current_text").and_then(Value::as_str).map(str::to_owned),
             citations,
+            turn: a.get("turn").and_then(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 120).map(str::to_owned),
         })
     }
 }
@@ -887,6 +893,7 @@ impl Store {
             decision_reason: None,
             resubmit: sub.resubmit,
             citations,
+            turn: sub.turn.clone(),
         };
         self.save(&p, dest).map_err(|e| format!("could not store the proposal: {e}"))?;
         Ok(SubmitOutcome::Created(p))

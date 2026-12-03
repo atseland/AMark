@@ -82,6 +82,20 @@ export function formatKey(spec: string): string {
   return `${c.ctrl ? "⌃" : ""}${c.alt ? "⌥" : ""}${c.shift ? "⇧" : ""}${c.mod ? "⌘" : ""}${key}`;
 }
 
+const ARIA_MODS: Array<[keyof Omit<Combo, "key">, string]> = [
+  ["ctrl", "Control"],
+  ["alt", "Alt"],
+  ["shift", "Shift"],
+  ["mod", "Meta"],
+];
+
+/** A binding in the grammar of `aria-keyshortcuts`, for example `Shift+Meta+Enter`. */
+export function ariaKey(spec: string): string {
+  const c = parseCombo(spec);
+  const key = c.key.length === 1 ? c.key.toUpperCase() : c.key;
+  return [...ARIA_MODS.filter(([m]) => c[m]).map(([, name]) => name), key].join("+");
+}
+
 export type KeyLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 const BRACKETS: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight" };

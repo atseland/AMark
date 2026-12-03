@@ -5,7 +5,7 @@
  * the file, is not touched. A click on a reference, or on the number in front of its footnote
  * (Mod-click anywhere in the footnote), opens the source viewer; the footnote's text stays editable.
  */
-import { Plugin, PluginKey, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import type { Node as PmNode } from "@milkdown/kit/prose/model";
 import { $prose } from "@milkdown/kit/utils";
@@ -79,7 +79,8 @@ export function citationDecorations(doc: PmNode, marks: Map<string, Mark>): Deco
           "data-cite": m.label,
           "data-cite-n": `[${m.n}]`,
           "aria-label": `Citation ${m.n}: ${m.status}`,
-          ...(ref ? { role: "doc-noteref" } : {}),
+          // A reference is reached with the arrow keys (it is selected) or Tab, and opens with Enter.
+          ...(ref ? { role: "doc-noteref", tabindex: "0", "aria-keyshortcuts": "Enter" } : {}),
           style: `--cite-n: "[${m.n}]"`,
           title: m.title,
         }),
@@ -89,6 +90,22 @@ export function citationDecorations(doc: PmNode, marks: Map<string, Mark>): Deco
     return !ref;
   });
   return DecorationSet.create(doc, out);
+}
+
+function citationFor(docId: string, label: string) {
+  return citationsOf(docId).find((c) => c.label.toLowerCase() === label.toLowerCase());
+}
+
+/**
+ * The citation Enter means: the mark that has the keyboard, or the reference the arrow keys have
+ * selected. Next to a reference, Enter starts a new line as it always does.
+ */
+function entered(docId: string, view: EditorView, e: KeyboardEvent) {
+  if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return undefined;
+  const focused = e.target instanceof Element && e.target !== view.dom ? e.target.closest("[data-cite]") : null;
+  if (focused) return citationFor(docId, focused.getAttribute("data-cite")!);
+  const selected = view.state.selection instanceof NodeSelection ? view.state.selection.node : null;
+  return selected?.type.name === "footnote_reference" ? citationFor(docId, String(selected.attrs.label ?? "")) : undefined;
 }
 
 /** The citation a click means, if it means one. */
@@ -147,6 +164,13 @@ export function citationMarks(docId: string) {
             return false;
           },
           handleDOMEvents: {
+            keydown: (view, e) => {
+              const c = entered(docId, view, e);
+              if (!c) return false;
+              e.preventDefault();
+              openCitation(c);
+              return true;
+            },
             mousedown: (_v, e) => {
               if (!hit(docId, e)) return false;
               e.preventDefault();

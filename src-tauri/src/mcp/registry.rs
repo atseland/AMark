@@ -93,22 +93,22 @@ fn build() -> Vec<ToolDef> {
         // ---- workspace ----
         ToolDef {
             name: "get_ui_state",
-            description: "Describe what the user sees in AMark right now: the open folder, which panels are visible (sidebar, browser, chat, drawer) and their widths, the open tabs (id, path or draft title, view mode, unsaved changes, which one is active) and the active document's selection. Call this first when the user refers to 'this document', 'here' or 'what I'm looking at'.",
+            description: "Describe what the user sees in AMark right now: the open folder, which panels are visible (sidebar, margin, browser, chat, sources) and their widths, whether focus mode (only the document on screen) or typewriter mode is on, the open tabs (id, path or draft title, view mode, unsaved changes, which one is active) and the active document's selection. Call this first when the user refers to 'this document', 'here' or 'what I'm looking at'.",
             schema: obj(vec![], &[]),
             policy: ReadOnly,
             route: bridge,
         },
         ToolDef {
             name: "set_panels",
-            description: "Show, hide or resize AMark's panels. Each of sidebar, browser, chat, drawer takes {visible?, width?}. Also selects the sidebar tab (files | search | outline) and the drawer tab (versions | review | sources). Returns the resulting layout.",
+            description: "Show, hide or resize AMark's panels. Each of sidebar, margin, browser, chat, sources takes {visible?, width?}. Browser, chat and sources share one pane on the right, so showing one replaces the other; while the pane is open the sidebar and the margin give way. Also selects the sidebar view (files | search | outline | versions). Returns the resulting layout.",
             schema: obj(
                 vec![
-                    ("sidebar", panel_schema("Left sidebar (files / search / outline).")),
-                    ("browser", panel_schema("Browser panel next to the editor. Prefer browser_open to show it with a page.")),
-                    ("chat", panel_schema("This chat panel.")),
-                    ("drawer", panel_schema("Right drawer (versions / review / sources).")),
-                    ("sidebar_tab", e(&["files", "search", "outline"], "Which sidebar tab to show.")),
-                    ("drawer_tab", e(&["versions", "review", "sources"], "Which drawer tab to show.")),
+                    ("sidebar", panel_schema("Left side panel (files / search / outline / versions).")),
+                    ("margin", panel_schema("Review margin beside the document: changes, comments and proposals. Hidden it is a strip of markers; its width is fixed.")),
+                    ("browser", panel_schema("The right pane showing web pages. Prefer browser_open to show it with a page.")),
+                    ("chat", panel_schema("The right pane showing this chat (otherwise the chat is a line under the document).")),
+                    ("sources", panel_schema("The right pane showing the document's citations and captured pages.")),
+                    ("sidebar_tab", e(&["files", "search", "outline", "versions"], "Which view the side panel shows.")),
                 ],
                 &[],
             ),
@@ -193,7 +193,7 @@ fn build() -> Vec<ToolDef> {
                     ("start_line", int("First line of the range to replace (1-based).")),
                     ("end_line", int("Last line of the range to replace (inclusive). Use start_line-1 to insert before start_line without replacing anything.")),
                     ("new_text", s("Text that replaces the line range (without a trailing newline unless you want a blank line).")),
-                    ("reason", s("Optional one-sentence reason for the change. It is shown on the change's card in the review drawer so the user sees why (it is kept in AMark, never written into the file). In a `propose` file the edit becomes a proposal and the reason is required.")),
+                    ("reason", s("Optional one-sentence reason for the change. It is shown with the change in the review margin so the user sees why (it is kept in AMark, never written into the file). In a `propose` file the edit becomes a proposal and the reason is required.")),
                 ],
                 &[],
             ),
@@ -209,7 +209,7 @@ fn build() -> Vec<ToolDef> {
                     ("text", s("Markdown to insert.")),
                     ("position", e(&["end", "start", "cursor", "after_line"], "Where to insert (default end).")),
                     ("line", int("For position 'after_line': insert after this 1-based line (0 = before the first line).")),
-                    ("reason", s("Optional one-sentence reason, shown on the change's card in the review drawer (kept in AMark, never written into the file). In a `propose` file the insertion becomes a proposal and the reason is required.")),
+                    ("reason", s("Optional one-sentence reason, shown with the change in the review margin (kept in AMark, never written into the file). In a `propose` file the insertion becomes a proposal and the reason is required.")),
                 ],
                 &["text"],
             ),
@@ -493,7 +493,7 @@ fn build() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "list_changes",
-            description: "List the changes the user has not reviewed yet: the difference between the document's review baseline (how it was when first opened, or a version / point the user chose) and its current text, at word level grouped by sentence. Each change has an id (ch1, ch2...), kind (insert | delete | replace), origin ('in-app' typed by the user, 'incoming' written to the file from outside, 'agent' made through these tools, or 'mixed'), the old and new text, the line and surrounding context. Ids stay valid until the document or baseline changes. Your own edits show up here as origin 'agent'. For a file in audit mode the baseline is the last commit the user reviewed: the result also has `audit.commits` (commits since, oldest first: hash, short, author, coauthors, subject) and each change lists the `commits` that wrote it and whether it is `uncommitted`. Every result carries the file's edit `mode` (direct, audit, propose, comment).",
+            description: "List the changes the user has not reviewed yet: the difference between the document's review baseline (how it was when first opened, or a version / point the user chose) and its current text, at word level grouped by sentence. Each change has an id that names this list (use it exactly as given), kind (insert | delete | replace), origin ('in-app' typed by the user, 'incoming' written to the file from outside, 'agent' made through these tools, or 'mixed'), the old and new text, the line and surrounding context. accept_change and reject_change refuse an id without its list, an id of a list AMark no longer keeps, and a change that differs from what this list showed: then call list_changes again. Your own edits show up here as origin 'agent'. For a file in audit mode the baseline is the last commit the user reviewed: the result also has `audit.commits` (commits since, oldest first: hash, short, author, coauthors, subject) and each change lists the `commits` that wrote it and whether it is `uncommitted`. Every result carries the file's edit `mode` (direct, audit, propose, comment).",
             schema: obj(vec![("path", s(DOC_PATH))], &[]),
             policy: ReadOnly,
             route: bridge,
@@ -501,14 +501,14 @@ fn build() -> Vec<ToolDef> {
         ToolDef {
             name: "accept_change",
             description: "Accept one change: it becomes part of the review baseline and stops being listed. The text of the document does not change. Asks the user for permission because accepting is the user's decision about your edits. Refused for files in `propose` and `audit` mode: an agent cannot accept its own changes there. Ids come from list_changes.",
-            schema: obj(vec![("path", s(DOC_PATH)), ("id", s("Change id from list_changes, e.g. ch3."))], &["id"]),
+            schema: obj(vec![("path", s(DOC_PATH)), ("id", s("Change id exactly as list_changes gave it (it names that list)."))], &["id"]),
             policy: Ask,
             route: bridge,
         },
         ToolDef {
             name: "reject_change",
             description: "Reject one change: the document text is reverted to the baseline text for that change (comment markers inside it are kept). One undo step. Ids come from list_changes.",
-            schema: obj(vec![("path", s(DOC_PATH)), ("id", s("Change id from list_changes, e.g. ch3."))], &["id"]),
+            schema: obj(vec![("path", s(DOC_PATH)), ("id", s("Change id exactly as list_changes gave it (it names that list)."))], &["id"]),
             policy: Auto,
             route: bridge,
         },
@@ -585,7 +585,7 @@ fn build() -> Vec<ToolDef> {
         // ---- agent edit policy (M5b) ----
         ToolDef {
             name: "propose_edit",
-            description: "Propose a change to a file without touching it: the file keeps its approved text and the user accepts or rejects the proposal in AMark (Review drawer, Proposals). Use this for files in `propose` mode (CLAUDE.md, AGENTS.md, .amark/policy.toml, .claude/settings.json and anything else the policy lists) and whenever you want the user's say before a change. Give the change like edit_document (old_string + new_string, or start_line + end_line + new_text) or the whole new text as `content`, and a short `reason`. When the change builds on a web page, capture it (capture_source) and give `citations`: the source id and the exact passage; the user sees each quote with its check. `sources` (plain URLs) still works for pages you did not capture. Returns the proposal id: you do not have to wait for an answer, keep working and mention the proposal in your summary. A proposal with exactly the text the user already rejected is refused with their reason; if you have new grounds, call again with resubmit: true and a different reason. Not allowed in `comment` mode files.",
+            description: "Propose a change to a file without touching it: the file keeps its approved text and the user accepts or rejects the proposal in AMark (review margin, Proposals). Use this for files in `propose` mode (CLAUDE.md, AGENTS.md, .amark/policy.toml, .claude/settings.json and anything else the policy lists) and whenever you want the user's say before a change. Give the change like edit_document (old_string + new_string, or start_line + end_line + new_text) or the whole new text as `content`, and a short `reason`. When the change builds on a web page, capture it (capture_source) and give `citations`: the source id and the exact passage; the user sees each quote with its check. `sources` (plain URLs) still works for pages you did not capture. Returns the proposal id: you do not have to wait for an answer, keep working and mention the proposal in your summary. A proposal with exactly the text the user already rejected is refused with their reason; if you have new grounds, call again with resubmit: true and a different reason. Not allowed in `comment` mode files.",
             schema: obj(
                 vec![
                     ("path", s(DOC_PATH)),
@@ -863,6 +863,16 @@ mod tests {
         ] {
             assert!(find(name).is_some(), "missing tool {name}");
         }
+    }
+
+    #[test]
+    fn list_changes_promises_no_plain_ids() {
+        // Round 5, 3: ids name their list; a plain `ch1` is refused, and an id holds only as long as
+        // AMark keeps that list.
+        let d = find("list_changes").unwrap().description;
+        assert!(!d.contains("ch1"), "{d}");
+        assert!(!d.contains("valid until"), "{d}");
+        assert!(d.contains("list_changes again"), "{d}");
     }
 
     #[test]

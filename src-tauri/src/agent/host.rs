@@ -45,18 +45,23 @@ pub trait AppHost: Send + Sync + 'static {
     fn tab_page(&self, tab: Option<u32>) -> BoxFuture<'_, Option<(u32, String)>>;
     fn tab_info(&self, tab: u32) -> Option<(String, String)>;
     fn identify<'a>(&'a self, tab: u32, r#ref: Option<&'a str>, choice: Option<&'a str>) -> BoxFuture<'a, Identity>;
-    fn mark<'a>(&'a self, tab: u32, r#ref: &'a str, mark_id: &'a str) -> BoxFuture<'a, bool>;
+    fn mark<'a>(&'a self, tab: u32, r#ref: &'a str, mark_id: &'a str, action: &'a str) -> BoxFuture<'a, bool>;
     fn unmark<'a>(&'a self, tab: u32, mark_id: &'a str) -> BoxFuture<'a, ()>;
-    /// Marks a tab as in use by the agent for as long as the returned value lives.
-    fn agent_uses(&self, tab: u32, what: AgentUse) -> Box<dyn Any + Send>;
+    /// Marks a tab as in use by the agent of the chat `by` (its session id) for as long as the
+    /// returned value lives.
+    fn agent_uses(&self, tab: u32, what: AgentUse, by: Option<&str>) -> Box<dyn Any + Send>;
+    /// The turn of the chat `session` ended: the tabs stop saying what its agent just did (see
+    /// `browser::turn_ended`); other chats' marks stay.
+    fn turn_ended(&self, _session: &str) {}
     fn visited_origins(&self) -> HashSet<String>;
     fn mark_visited(&self, url: &Url);
-    fn run_browser(&self, tab: Option<u32>, op: BrowserOp) -> BoxFuture<'_, Result<Value, BrowserError>>;
+    /// `by`: the chat (session id) the call is for, which the tab's mark belongs to.
+    fn run_browser<'a>(&'a self, tab: Option<u32>, op: BrowserOp, by: Option<&'a str>) -> BoxFuture<'a, Result<Value, BrowserError>>;
 
     // ---- the UI bridge and the source trail ----
 
     fn bridge<'a>(&'a self, tool: &'a str, args: Value, timeout: Duration) -> BoxFuture<'a, Outcome>;
-    fn capture_source(&self, tab: Option<u32>, may_read: MayRead) -> BoxFuture<'_, Outcome>;
+    fn capture_source<'a>(&'a self, tab: Option<u32>, may_read: MayRead, by: Option<&'a str>) -> BoxFuture<'a, Outcome>;
     fn check_sources<'a>(&'a self, markdown: &'a str, may_read: MayRead) -> BoxFuture<'a, Outcome>;
     /// The Markdown of an open document (or file), as the editor has it.
     fn document_text<'a>(&'a self, path: Option<&'a Value>) -> BoxFuture<'a, Result<String, String>>;
@@ -104,16 +109,20 @@ impl AppHost for AppHandle {
         Box::pin(crate::browser::automation::identify(self, tab, r#ref, choice))
     }
 
-    fn mark<'a>(&'a self, tab: u32, r#ref: &'a str, mark_id: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(crate::browser::automation::mark(self, tab, r#ref, mark_id))
+    fn mark<'a>(&'a self, tab: u32, r#ref: &'a str, mark_id: &'a str, action: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(crate::browser::automation::mark(self, tab, r#ref, mark_id, action))
     }
 
     fn unmark<'a>(&'a self, tab: u32, mark_id: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(crate::browser::automation::unmark(self, tab, mark_id))
     }
 
-    fn agent_uses(&self, tab: u32, what: AgentUse) -> Box<dyn Any + Send> {
-        Box::new(crate::browser::agent_uses(self, tab, what))
+    fn agent_uses(&self, tab: u32, what: AgentUse, by: Option<&str>) -> Box<dyn Any + Send> {
+        Box::new(crate::browser::agent_uses(self, tab, what, by))
+    }
+
+    fn turn_ended(&self, session: &str) {
+        crate::browser::turn_ended(self, session);
     }
 
     fn visited_origins(&self) -> HashSet<String> {
@@ -124,8 +133,8 @@ impl AppHost for AppHandle {
         crate::browser::mark_visited(self, url)
     }
 
-    fn run_browser(&self, tab: Option<u32>, op: BrowserOp) -> BoxFuture<'_, Result<Value, BrowserError>> {
-        Box::pin(crate::browser::automation::run_on(self, tab, op))
+    fn run_browser<'a>(&'a self, tab: Option<u32>, op: BrowserOp, by: Option<&'a str>) -> BoxFuture<'a, Result<Value, BrowserError>> {
+        Box::pin(crate::browser::automation::run_by(self, tab, op, by))
     }
 
     fn bridge<'a>(&'a self, tool: &'a str, args: Value, timeout: Duration) -> BoxFuture<'a, Outcome> {
@@ -135,8 +144,8 @@ impl AppHost for AppHandle {
         })
     }
 
-    fn capture_source(&self, tab: Option<u32>, may_read: MayRead) -> BoxFuture<'_, Outcome> {
-        Box::pin(crate::sources::tools::capture_source(self, tab, may_read))
+    fn capture_source<'a>(&'a self, tab: Option<u32>, may_read: MayRead, by: Option<&'a str>) -> BoxFuture<'a, Outcome> {
+        Box::pin(crate::sources::tools::capture_source(self, tab, may_read, by))
     }
 
     fn check_sources<'a>(&'a self, markdown: &'a str, may_read: MayRead) -> BoxFuture<'a, Outcome> {

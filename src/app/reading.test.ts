@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyReading, readingValue, readingVars } from "./reading";
+import { applyReading, readingValue, readingVars, readingWidth } from "./reading";
 
 describe("reading settings", () => {
   it("falls back and clamps", () => {
@@ -14,7 +14,7 @@ describe("reading settings", () => {
 
   it("derives the CSS variables, with whole-pixel line heights", () => {
     expect(readingVars({})).toEqual({
-      "--measure": "70ch",
+      "--measure": "640px",
       "--text-body": "17px",
       "--lh-body": "27px",
       "--text-source": "14px",
@@ -22,13 +22,20 @@ describe("reading settings", () => {
       "--text-code": "14px",
       "--lh-code": "21px",
     });
-    expect(readingVars({ body_font_size: 20, line_height: 1.8, column_width: 90 })).toMatchObject({ "--measure": "90ch", "--lh-body": "36px", "--text-source": "17px" });
+    expect(readingVars({ body_font_size: 20, line_height: 1.8, column_width: 90 })).toMatchObject({ "--measure": "968px", "--lh-body": "36px", "--text-source": "17px" });
+  });
+
+  it("makes the reading column 640 px by default, wider and narrower with the settings", () => {
+    expect(readingWidth({})).toBe(640);
+    expect(readingWidth({ column_width: 60 })).toBe(549);
+    expect(readingWidth({ column_width: 90 })).toBe(823);
+    expect(readingWidth({ body_font_size: 20 })).toBe(753);
   });
 
   it("applies them to the element", () => {
     const el = document.createElement("div");
     applyReading({ body_font_size: 15 }, el);
     expect(el.style.getPropertyValue("--text-body")).toBe("15px");
-    expect(el.style.getPropertyValue("--measure")).toBe("70ch");
+    expect(el.style.getPropertyValue("--measure")).toBe("565px");
   });
 });

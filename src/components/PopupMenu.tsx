@@ -125,7 +125,7 @@ export function PopupMenu({
         >
           {it.checked !== undefined && <span className="flex w-3 shrink-0 justify-center text-accent">{it.checked && <Icon name="check" size={12} />}</span>}
           <span className="min-w-0 flex-1 truncate">{it.label}</span>
-          {it.hint && <span className="shrink-0 pl-2 text-[11.5px] text-faint">{it.hint}</span>}
+          {it.hint && <span className="shrink-0 pl-2 text-[12px] text-faint">{it.hint}</span>}
         </button>
       ))}
     </div>,

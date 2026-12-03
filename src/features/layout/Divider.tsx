@@ -1,44 +1,49 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { dragDivider, slotMin, type Slot } from "../../stores/panelFit";
-import { PANEL_INFO } from "./panels";
 
 const STEP = 16;
 const BIG_STEP = 64;
 
 /**
- * The line between `slots[index]` and `slots[index + 1]`: drag it, or focus it and use the arrow
- * keys (Shift for bigger steps). Only what happens here is ever saved as a panel's width.
+ * The line beside the side panel or the pane: drag it, or focus it and use the arrow keys (Shift for
+ * bigger steps, Home and End for the limits). Enter or a double click puts the default width back.
+ * Only what happens here is ever saved as a width.
  */
 export function Divider({
-  slots,
-  index,
-  onDraft,
-  onCommit,
-  onReset,
+  name,
+  label,
+  grows,
+  width,
+  saved,
+  min,
+  max,
+  onWidth,
 }: {
-  slots: Slot[];
-  index: number;
-  onDraft: (slots: Slot[] | null) => void;
-  onCommit: (slots: Slot[]) => void;
-  onReset: () => void;
+  name: "sidebar" | "pane";
+  label: string;
+  /** The direction a drag widens the panel: 1 to the right, -1 to the left. */
+  grows: 1 | -1;
+  width: number;
+  /** The width the user chose before; null: the default. Escape goes back to it. */
+  saved: number | null;
+  min: number;
+  max: number;
+  onWidth: (width: number | null) => void;
 }) {
-  const left = slots[index]!;
-  const right = slots[index + 1]!;
   const [active, setActive] = useState(false);
-  const drag = useRef<{ x: number; base: Slot[]; now: Slot[] } | null>(null);
+  const drag = useRef<{ x: number; width: number; saved: number | null } | null>(null);
   const stop = useRef<() => void>(() => undefined);
   useEffect(() => () => stop.current(), []);
+  const clamp = (w: number) => Math.round(Math.min(Math.max(w, min), max));
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const el = e.currentTarget;
     try {
-      el.setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // A synthetic event without a real pointer.
     }
-    drag.current = { x: e.clientX, base: slots, now: slots };
+    drag.current = { x: e.clientX, width, saved };
     setActive(true);
     document.body.style.cursor = "col-resize";
     const onKey = (k: globalThis.KeyboardEvent) => {
@@ -60,50 +65,51 @@ export function Divider({
     if (!d) return;
     stop.current();
     setActive(false);
-    onDraft(null);
-    if (keep) onCommit(d.now);
+    if (!keep) onWidth(d.saved);
   };
   const move = (e: PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     // The button was released somewhere that never told us (another window): the drag is over.
     if (e.buttons === 0) return end(true);
-    d.now = dragDivider(d.base, index, e.clientX - d.x);
-    onDraft(d.now);
+    const delta = (e.clientX - d.x) * grows;
+    if (delta) onWidth(clamp(d.width + delta));
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      return onWidth(null);
+    }
     const step = e.shiftKey ? BIG_STEP : STEP;
-    const delta = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : e.key === "Home" ? -1e6 : e.key === "End" ? 1e6 : 0;
-    if (!delta) return;
+    const to = e.key === "ArrowLeft" ? width - step * grows : e.key === "ArrowRight" ? width + step * grows : e.key === "Home" ? min : e.key === "End" ? max : null;
+    if (to === null) return;
     e.preventDefault();
-    onCommit(dragDivider(slots, index, delta));
+    onWidth(clamp(to));
   };
-
-  const panels = [left.id, right.id].flatMap((id) => (id === "editor" ? [] : [PANEL_INFO[id].short]));
-  const furthest = dragDivider(slots, index, 1e6)[index]!.width;
 
   return (
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={`Resize ${panels.join(" and ")}`}
-      aria-valuenow={left.width}
-      aria-valuemin={slotMin(left.id)}
-      aria-valuemax={furthest}
+      aria-label={label}
+      aria-valuenow={width}
+      aria-valuemin={min}
+      aria-valuemax={max}
       tabIndex={0}
+      title={`${label}: drag, or use the arrow keys. Enter resets it.`}
       data-separator={active ? "active" : ""}
-      data-divider={`${left.id}:${right.id}`}
+      data-divider={name}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={() => end(true)}
       onPointerCancel={() => end(false)}
       onLostPointerCapture={() => end(true)}
       onKeyDown={onKeyDown}
-      onDoubleClick={onReset}
-      // Takes no room: it lies over the edge of a neighbour, never over the browser's page.
-      style={{ [left.id === "browser" ? "marginRight" : "marginLeft"]: -1, zIndex: 10, cursor: "col-resize", touchAction: "none" }}
+      onDoubleClick={() => onWidth(null)}
+      // Takes no room: it lies over the edge of its neighbour.
+      style={{ [grows === 1 ? "marginLeft" : "marginRight"]: -1, zIndex: 10, cursor: "col-resize", touchAction: "none" }}
     />
   );
 }

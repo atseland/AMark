@@ -27,6 +27,25 @@ const AGENT_LOOK: Record<NonNullable<BrowserTab["agent"]>, string> = {
   waiting: "bg-warning text-bg",
 };
 
+/** The state of a tab as a word beside its title, with a shape of its own where it needs the user. */
+function stateWord(t: BrowserTab): { word: string; icon?: "hourglass" | "alert" } | null {
+  if (t.agent === "waiting") return { word: "waiting", icon: "hourglass" };
+  if (t.failure) return { word: "failed", icon: "alert" };
+  if (t.agent) return { word: t.agent };
+  return t.needsAuth ? { word: "sign in", icon: "hourglass" } : null;
+}
+
+function StateWord({ tab }: { tab: BrowserTab }) {
+  const state = stateWord(tab);
+  if (!state) return null;
+  return (
+    <span aria-hidden data-testid="tab-state" className="flex shrink-0 items-center gap-0.5 text-[12px] font-normal text-faint">
+      {state.icon && <Icon name={state.icon} size={12} />}
+      {state.word}
+    </span>
+  );
+}
+
 /** Takes the page icon's place, so that the strip does not shift when the agent comes and goes. */
 function Favicon({ tab }: { tab: BrowserTab }) {
   if (tab.agent) {
@@ -46,9 +65,8 @@ function Favicon({ tab }: { tab: BrowserTab }) {
 /** The tab's number is the one the agent and its approval cards use ("tab 2"). */
 export const tabName = (t: BrowserTab) => `Tab ${t.id}: ${tabLabel(t)}`;
 
-/** `covered`: something (the captured copy) is in the page's place, so no tab shows as selected.
- * `flagged`: tabs with notices. */
-export function BrowserTabStrip({ tabs, activeTab, covered = false, flagged }: { tabs: BrowserTab[]; activeTab: number; covered?: boolean; flagged?: ReadonlySet<number> }) {
+/** `flagged`: tabs with notices. */
+export function BrowserTabStrip({ tabs, activeTab, flagged }: { tabs: BrowserTab[]; activeTab: number; flagged?: ReadonlySet<number> }) {
   const spotlight = useTabSpotlight();
   const activate = (id: number) => {
     dismissPanelCover();
@@ -66,11 +84,11 @@ export function BrowserTabStrip({ tabs, activeTab, covered = false, flagged }: {
   }, [spotlight.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div data-tauri-drag-region className="bar min-w-0 gap-1 px-2">
+    <div className="bar min-w-0 gap-1 px-2">
       <div {...strip.listProps} aria-label="Browser tabs" className="no-drag relative flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((t) => {
           const key = String(t.id);
-          const active = t.id === activeTab && !covered;
+          const active = t.id === activeTab;
           const label = tabLabel(t);
           const url = shownUrl(t);
           const notice = flagged?.has(t.id) ?? false;
@@ -88,7 +106,7 @@ export function BrowserTabStrip({ tabs, activeTab, covered = false, flagged }: {
                 if (e.button === 0) activate(t.id);
                 if (e.button === 1) void close(t.id);
               }}
-              className={`group flex h-7 max-w-[200px] min-w-[min(132px,100%)] items-center rounded pr-0.5 text-[12.5px] select-none ${
+              className={`group flex h-7 max-w-[240px] min-w-[min(132px,100%)] items-center rounded pr-0.5 text-[12px] select-none ${
                 active ? "bg-bg font-medium text-fg shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:bg-hover hover:text-fg"
               } ${pointed ? "ring-2 ring-[var(--focus)] ring-inset" : ""}`}
             >
@@ -102,11 +120,11 @@ export function BrowserTabStrip({ tabs, activeTab, covered = false, flagged }: {
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded pr-1 pl-2"
               >
                 <Favicon tab={t} />
-                <span aria-hidden data-testid="tab-number" className="shrink-0 text-[10.5px] text-faint tabular-nums">
+                <span aria-hidden data-testid="tab-number" className="shrink-0 text-[12px] tabular-nums">
                   {t.id}
                 </span>
                 <span className="truncate">{label}</span>
-                {t.needsAuth && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Waiting for you to sign in" />}
+                <StateWord tab={t} />
                 {notice && (
                   <span data-testid="tab-notice" className="flex shrink-0 text-warning">
                     <Icon name="alert" size={12} />
@@ -144,7 +162,6 @@ export function BrowserTabStrip({ tabs, activeTab, covered = false, flagged }: {
         />
       )}
       <IconButton icon="plus" title={`New tab (${formatKey(mainKey("browser_new_tab"))})`} aria-label="New tab" onClick={() => void newBrowserTab()} />
-      <div data-tauri-drag-region className="min-w-0 flex-1 self-stretch" />
     </div>
   );
 }

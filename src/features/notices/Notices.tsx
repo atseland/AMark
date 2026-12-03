@@ -35,7 +35,7 @@ function Toast({ notice }: { notice: Notice }) {
         {error && <span className="font-semibold">Error: </span>}
         {notice.message}
         {notice.count > 1 && (
-          <span className="ml-1.5 rounded-full bg-hover px-1.5 text-[11px] text-muted tabular-nums" data-testid="notice-count">
+          <span className="ml-1.5 rounded-full bg-hover px-1.5 text-[12px] text-muted tabular-nums" data-testid="notice-count">
             ×{notice.count}
           </span>
         )}
@@ -50,7 +50,7 @@ export function Notices() {
   const dismissAll = useUi((s) => s.dismissAll);
   const shown = notices.slice(-VISIBLE_NOTICES);
   const hidden = notices.length - shown.length;
-  const region = "flex w-full flex-col items-end gap-2 empty:hidden";
+  const region = "flex w-full flex-col items-end gap-2 empty:sr-only";
   return (
     <>
       {hidden > 0 && (

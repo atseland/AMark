@@ -6,20 +6,25 @@ import type { Doc } from "../../stores/documents";
 import type { AgentMode, ModeInfo } from "./ipc";
 import { MODES, setMode, usePolicy } from "./store";
 
-function sourceLine(info: ModeInfo): string {
-  switch (info.source) {
-    case "policy":
-      return `Set by “${info.rule}” in .amark/policy.toml.`;
-    case "fallback":
-      return info.policy_kept ? `The policy file is broken; “${info.rule}” still applies, as before.` : `The policy file is broken; “${info.rule}” is protected by default.`;
-    case "frontmatter":
-      return "Set by this document's front matter (it can only make a file stricter).";
-    default:
-      return info.root ? "No rule matches this file." : "Choosing a mode creates .amark/policy.toml for this folder.";
-  }
+/** Why this mode applies, and what choosing another one does. */
+export function whyLine(info: ModeInfo): string {
+  const label = MODES.find((m) => m.id === info.mode)?.label ?? info.mode;
+  const why = ((): string => {
+    switch (info.source) {
+      case "policy":
+        return `set by “${info.rule}” in .amark/policy.toml.`;
+      case "fallback":
+        return info.policy_kept ? `the policy file is broken; “${info.rule}” still applies, as before.` : `the policy file is broken; “${info.rule}” is protected by default.`;
+      case "frontmatter":
+        return "set by this document's front matter (it can only make a file stricter).";
+      default:
+        return info.root ? "no rule matches this file in .amark/policy.toml, so the default applies. Choosing a mode writes a rule there." : "no policy file here. Choosing a mode creates .amark/policy.toml for this folder.";
+    }
+  })();
+  return `Why ${label}: ${why}`;
 }
 
-/** Quiet badge on the toolbar plus the "Agent mode" menu that writes `.amark/policy.toml`. */
+/** "D Agent: Direct" on the formatting bar, with the menu of the four modes that writes `.amark/policy.toml`. */
 export function AgentModeButton({ doc, narrow = false }: { doc: Doc; narrow?: boolean }) {
   const info = usePolicy((s) => (doc.path ? s.byPath[doc.path] : undefined));
   const [open, setOpen] = useState(false);
@@ -45,7 +50,6 @@ export function AgentModeButton({ doc, narrow = false }: { doc: Doc; narrow?: bo
   const mode: AgentMode = info?.mode ?? "direct";
   const label = MODES.find((m) => m.id === mode)?.label ?? mode;
   const chosen: AgentMode = info?.requested ?? "direct";
-  const quiet = mode === "direct";
   const dismiss = () => {
     setOpen(false);
     trigger.current?.focus();
@@ -84,21 +88,25 @@ export function AgentModeButton({ doc, narrow = false }: { doc: Doc; narrow?: bo
         }}
         title={`Agent mode: ${label}. Choose how freely agents may change this file.`}
         aria-label={`Agent mode: ${label}`}
-        className={`flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] whitespace-nowrap hover:bg-hover ${quiet ? "text-faint hover:text-fg" : "bg-selected font-medium text-accent"}`}
+        className="am-btn"
       >
-        {/* Narrow toolbar: an agent mark instead of the word, so a mode never stands alone. */}
-        {narrow ? <Icon name="agent" size={14} /> : <span>Agent:</span>}
-        {!(narrow && quiet) && <span>{label}</span>}
+        <span aria-hidden className="am-tag">
+          {label.charAt(0)}
+        </span>
+        <span>{narrow ? label : `Agent: ${label}`}</span>
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={12} />
       </button>
       {open && (
         <div
           role="menu"
           aria-label={`Agent mode for ${basename(doc.path)}`}
           onKeyDown={onMenuKey}
-          className="absolute top-full right-0 z-50 mt-1 max-h-[calc(100vh-90px)] w-[300px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-line bg-panel p-1 text-[12.5px] shadow-lg"
+          className="absolute top-full right-0 z-50 mt-1.5 flex max-h-[calc(100vh-140px)] w-[330px] max-w-[calc(100vw-80px)] flex-col gap-1.5 overflow-y-auto rounded-lg border border-line bg-bg p-2.5 text-[12px] shadow-[var(--shadow-pop)]"
           data-testid="agent-mode-menu"
         >
-          <div role="presentation" className="px-2.5 pt-1 pb-1.5 text-[11px] break-words text-faint">Agent mode for {basename(doc.path)}</div>
+          <div role="presentation" className="font-semibold break-words">
+            Agent mode for <span className="font-mono">{info?.rel ?? basename(doc.path)}</span>
+          </div>
           {MODES.map((m) => (
             <button
               key={m.id}
@@ -108,18 +116,22 @@ export function AgentModeButton({ doc, narrow = false }: { doc: Doc; narrow?: bo
               tabIndex={-1}
               data-testid={`agent-mode-${m.id}`}
               onClick={() => choose(m.id)}
-              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-hover focus:bg-hover"
+              className={`am-card block w-full px-2.5 py-2 text-left hover:bg-hover focus:bg-hover ${m.id === chosen ? "am-card-on" : ""}`}
             >
-              <span className="flex items-center gap-1.5">
-                <span aria-hidden className="w-3 text-accent">{m.id === chosen ? "✓" : ""}</span>
-                <span className="font-medium">{m.label}</span>
+              <span className="flex items-center gap-2">
+                <span aria-hidden className="am-tag">
+                  {m.label.charAt(0)}
+                </span>
+                <span className="font-semibold">{m.label}</span>
+                <span className="flex-1" />
+                {m.id === chosen && <Icon name="check" size={14} />}
               </span>
-              <span className="block pl-[18px] text-[11.5px] leading-snug text-muted">{m.hint}</span>
+              <span className="mt-1 block leading-snug text-muted">{m.hint}</span>
             </button>
           ))}
           {info && (
-            <div role="presentation" className="mt-1 border-t border-line px-2.5 pt-1.5 pb-1 text-[11.5px] leading-snug text-muted">
-              <div>{sourceLine(info)}</div>
+            <div role="presentation" className="border-t border-line pt-1.5 leading-snug break-words text-muted" data-testid="agent-mode-why">
+              <div>{whyLine(info)}</div>
               {info.note && <div className="mt-0.5">{info.note}</div>}
               {info.policy_error && <div className="mt-0.5 text-danger">Policy file problem: {info.policy_error}</div>}
             </div>

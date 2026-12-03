@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A20 Writing tools: outline, selection toolbar, slash menu, block handle</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="seg" aria-label="Panels"><button class="on" aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button><button class="on"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>Margin 0</button><button><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM2 8h12M8 2c-3 3-3 9 0 12M8 2c3 3 3 9 0 12"/></svg>Web</button><button><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v8H7l-3 3v-3H2z"/></svg>Chat</button></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button class="on" aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<nav class="side" aria-label="Outline">
+<div class="row h">Outline</div>
+<a class="f" href="#doc" style="font-family: Inter, sans-serif; font-weight: 600">Retrieval spec</a>
+<a class="f on" href="#doc" style="font-family: Inter, sans-serif; padding-left: 16px">Requirements</a>
+<a class="f" href="#doc" style="font-family: Inter, sans-serif; padding-left: 16px">Precedence</a>
+<a class="f" href="#doc" style="font-family: Inter, sans-serif; padding-left: 16px">Open questions</a>
+<div class="mut" style="margin-top: auto">During a review, each heading shows how many changes sit under it.</div>
+</nav>
+<div class="center">
+<div class="bar">
+<button class="b">Heading<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<button class="b ic" aria-label="Bold"><b>B</b></button>
+<button class="b ic" aria-label="Italic"><i>I</i></button>
+<button class="b ic" aria-label="Strikethrough"><s>S</s></button>
+<button class="b ic mono" aria-label="Code">&lt;&gt;</button>
+<span class="vr"></span>
+<button class="b">Link</button>
+<button class="b">Image</button>
+<button class="b">Comment</button>
+<button class="b">Cite</button>
+<button class="b">More</button>
+<span class="sp"></span>
+<button class="b"><span class="tag">D</span>Agent: Direct<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+</div>
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context.</p>
+<h2>Requirements</h2>
+<div class="seg" style="box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; margin-left: 150px">
+<button aria-label="Bold"><b>B</b></button><button aria-label="Italic"><i>I</i></button><button aria-label="Strikethrough"><s>S</s></button><button class="mono" aria-label="Code">&lt;&gt;</button><button>Link</button><button>Comment</button><button>Cite</button><button>Ask agent</button>
+</div>
+<ul style="margin-top: 6px">
+<li>Agents MUST read <code>AGENTS.md</code> and <mark class="hl" style="outline: 0">the spec for the area they touch</mark> before editing.</li>
+<li>Agents should try to keep context small.</li>
+</ul>
+<div class="row" style="margin-left: -58px; flex-wrap: nowrap; align-items: flex-start">
+<button class="b ic" aria-label="Add block below" style="font-size: 12px">+</button>
+<button class="b ic" aria-label="Drag to move block. Alt and arrow keys also move it" style="font-size: 12px">⋮⋮</button>
+<ul style="margin: 0; flex: 1; outline: 1px dashed var(--line); outline-offset: 3px"><li style="margin: 0">Chunks are 800 tokens with 100 overlap.</li></ul>
+</div>
+<p style="margin-top: 14px"><span class="mono">/</span><span class="mut">ta</span></p>
+<div class="card" style="width: 260px; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); gap: 2px">
+<button class="b q" style="justify-content: flex-start; background: var(--sel)">Table</button>
+<button class="b q" style="justify-content: flex-start">Task list</button>
+<hr>
+<div class="mut">All blocks: Heading, List, Quote, Code block, Table, Math, Mermaid diagram, Image, Front matter</div>
+</div>
+</article>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<span class="chip"><span class="mono">L11</span> selection</span>
+<input type="text" aria-label="Message to agent" placeholder="Ask about the selection">
+<button class="b">Claude</button>
+<button class="b p">Send</button>
+</div>
+</div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed">
+<button aria-label="Changes: 0"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v6M5 6h6M5 12h6"/></svg>0</button>
+<button aria-label="Comments: 0"><svg class="i" viewBox="0 0 16 16"><path d="M3 3h10v7H8l-3 3v-3H3z"/></svg>0</button>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (default)</span><span class="sp"></span><span>Agent: idle</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

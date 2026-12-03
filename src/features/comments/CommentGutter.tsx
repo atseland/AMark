@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Doc } from "../../stores/documents";
 import { matches } from "../../app/keymap";
+import { useFolder } from "../../stores/folder";
+import { AskField, Thread, useThread } from "../margin/AskThread";
+import { commentAttachment, commentThreadKey } from "../review/ask";
+import { lineOf } from "../review/blocks";
+import { commentItemId } from "../review/items";
+import { selectItem, tagFor } from "../review/session";
+import { relativeTo } from "../review/toReview";
 import { hasMarker } from "./markerGrammar";
 import { parseComments, type Comment } from "./markers";
-import { cancelComposer, focusComment, postComment, postReply, resolveWithUndo } from "./actions";
-import { getCommentBackend, isAgentAuthor, useComments } from "./store";
-
-export const GUTTER_WIDTH = 284;
+import { cancelComposer, focusComment, postAndAsk, postComment, postReply, resolveWithUndo } from "./actions";
+import { getCommentBackend, isAgentAuthor, reviewerName, useComments } from "./store";
+import { fitOf, useLayout } from "../../stores/layout";
 
 function timeAgo(iso?: string): string {
   if (!iso) return "";
@@ -20,28 +26,27 @@ function timeAgo(iso?: string): string {
   return new Date(t).toLocaleDateString();
 }
 
-/** Below this pane width (px) cards are not a column: they open as a popover on the clicked anchor. */
-export const NARROW_PANE = 760;
-
-export type CommentMode = "rail" | "popover" | "none";
+/** `lane`: cards in the review margin; `popover`: a card opens on the clicked anchor or chip. */
+export type CommentMode = "lane" | "popover" | "none";
 
 /**
- * Pure layout decision: a column only for a Formatted view that has threads, shows cards and is wide
- * enough; otherwise (a narrow pane, Source view) a card opens as a popover on the clicked anchor or chip.
+ * Pure layout decision: the margin's lane for a document that has threads and shows cards, in both
+ * views; where the margin is a strip a card opens as a popover on the clicked anchor.
  */
-export function commentMode(o: { view: "formatted" | "source"; showCards: boolean; hasComments: boolean; composing: boolean; width: number }): CommentMode {
-  if (o.view === "formatted" && o.showCards && (o.hasComments || o.composing) && o.width >= NARROW_PANE) return "rail";
+export function commentMode(o: { showCards: boolean; hasComments: boolean; composing: boolean; lane: boolean }): CommentMode {
+  if (o.showCards && (o.hasComments || o.composing) && o.lane) return "lane";
   if (o.composing) return "popover";
   if (o.showCards && o.hasComments) return "popover";
   return "none";
 }
 
-/** How the comment cards of a document are laid out next to the editor, given the pane width. */
-export function useCommentMode(doc: Doc, width: number): CommentMode {
+/** How the comment cards of a document are shown. */
+export function useCommentMode(doc: Doc): CommentMode {
   const showCards = useComments((s) => s.showCards);
   const composing = useComments((s) => s.composer?.docId === doc.id);
+  const lane = useLayout((s) => fitOf(s).lane);
   const hasComments = useMemo(() => hasMarker(doc.text) && parseComments(doc.text).length > 0, [doc.text]);
-  return commentMode({ view: doc.view, showCards, hasComments, composing, width });
+  return commentMode({ showCards, hasComments, composing, lane });
 }
 
 function ReplyBox({ docId, id }: { docId: string; id: string }) {
@@ -56,12 +61,13 @@ function ReplyBox({ docId, id }: { docId: string; id: string }) {
     }
   };
   return (
-    <div className="mt-2">
+    <div onClick={(e) => e.stopPropagation()}>
       <textarea
         ref={ref}
         value={value}
         rows={2}
         placeholder="Reply…"
+        aria-label="Reply to the comment"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (matches(e, "comment_post")) {
@@ -69,116 +75,147 @@ function ReplyBox({ docId, id }: { docId: string; id: string }) {
             send();
           } else if (e.key === "Escape") useComments.getState().setReplying(docId, null);
         }}
-        className="w-full resize-none rounded border border-control bg-bg px-2 py-1 text-[13px] outline-none focus:border-accent"
+        className="w-full resize-none rounded-md border border-control bg-bg px-2 py-1 outline-none focus:border-accent"
       />
       <div className="mt-1 flex justify-end gap-1">
-        <button className="rounded px-2 py-0.5 text-[11.5px] text-muted hover:bg-hover" onClick={() => useComments.getState().setReplying(docId, null)}>
+        <button type="button" className="am-btn am-btn-quiet !h-7" onClick={() => useComments.getState().setReplying(docId, null)}>
           Cancel
         </button>
-        <button disabled={!value.trim()} className="rounded bg-primary px-2 py-0.5 text-[11.5px] text-primary-fg disabled:opacity-40" onClick={send}>
-          Reply ⌘↵
+        <button type="button" disabled={!value.trim()} className="am-btn am-btn-primary !h-7" onClick={send}>
+          Reply <kbd className="am-kbd">⌘↵</kbd>
         </button>
       </div>
     </div>
   );
 }
 
-/** Name (cut when long), an "agent" mark and the time, which stays on one line. */
-function Byline({ author, time }: { author: string | undefined; time: string | undefined }) {
+/** One message of a thread: who, and what. The time is in the tooltip. */
+function Message({ author, time, body }: { author: string | undefined; time: string | undefined; body: string }) {
   const name = author ?? "Anonymous";
+  const agent = isAgentAuthor(author);
   return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="min-w-0 truncate font-medium text-fg" title={name}>
-        {name}
-      </span>
-      {isAgentAuthor(author) && (
-        <span className="rv-badge rv-badge-agent shrink-0 self-center" data-testid="comment-agent">
+    <div className="break-words whitespace-pre-wrap" title={time ? `${name}, ${timeAgo(time)}` : name}>
+      <b>{name === reviewerName() ? "You" : name}</b>
+      {agent && (
+        <span className="am-tag am-tag-agent mx-1" data-testid="comment-agent">
           agent
         </span>
-      )}
-      <span className="shrink-0 text-[11px] whitespace-nowrap text-faint" title={time}>
-        {timeAgo(time)}
-      </span>
-    </span>
+      )}{" "}
+      {body}
+    </div>
   );
 }
 
-function Card({ doc, c, focused, replying, onClose }: { doc: Doc; c: Comment; focused: boolean; replying: boolean; onClose?: () => void }) {
-  const go = () => focusComment(doc.id, c.id, true);
+/** The question asked about a comment when it was written ("Also ask the agent"), and more of them. */
+function Asked({ doc, c, tag, selected }: { doc: Doc; c: Comment; tag: string; selected: boolean }) {
+  const folder = useFolder((s) => s.folder);
+  const key = commentThreadKey(doc.path ?? "", c);
+  const turns = useThread(key);
+  if (!turns.length) return null;
+  return (
+    <>
+      <Thread turns={turns} />
+      {selected && doc.path && (
+        <AskField label={`Ask about ${tag}`} about={() => commentAttachment({ tag, path: doc.path!, shown: relativeTo(folder, doc.path!), quote: doc.text.slice(c.anchorFrom, c.anchorTo), line: lineOf(doc.text, c.anchorFrom), comment: c })} />
+      )}
+    </>
+  );
+}
+
+export function CommentCard({ doc, c, focused, replying, onClose, tag, tagButton, line, compact, brief }: { doc: Doc; c: Comment; focused: boolean; replying: boolean; onClose?: () => void; tag?: string; tagButton?: ReactNode; line?: ReactNode; compact?: boolean; brief?: boolean }) {
+  const go = () => {
+    selectItem(doc.id, commentItemId(c.id));
+    focusComment(doc.id, c.id, true);
+  };
+  const name = tag ?? tagFor(doc.id, commentItemId(c.id)) ?? `C${c.index + 1}`;
+  const replies = c.replies.length;
   return (
     <div
       onClick={onClose ? undefined : go}
       // The card itself is the keyboard's way to the commented text; its buttons come after it.
       tabIndex={0}
       role="group"
-      aria-label={`Comment by ${c.author ?? "Anonymous"}${c.replies.length ? `, ${c.replies.length} ${c.replies.length === 1 ? "reply" : "replies"}` : ""}: ${c.body}`}
+      aria-label={`Comment by ${c.author ?? "Anonymous"}${replies ? `, ${replies} ${replies === 1 ? "reply" : "replies"}` : ""}: ${c.body}`}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
         e.preventDefault();
         go();
       }}
-      className={`rounded-md border border-l-4 border-line bg-card px-3 py-2 text-[13px] leading-5 shadow-[var(--shadow-card)] ${focused ? "ring-1 ring-[var(--comment)]" : ""}`}
-      style={{ borderLeftColor: "var(--comment)" }}
+      className={`am-card flex flex-col gap-1.5 px-2.5 py-2 text-[12px] ${focused ? "am-card-on" : ""}`}
       data-comment-card={c.id}
+      data-item={commentItemId(c.id)}
+      data-selected={focused || undefined}
     >
-      <div className="flex items-baseline gap-2">
-        <Byline author={c.author} time={c.time} />
-        <button
-          className="ml-auto shrink-0 rounded px-1.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
-          title="Resolve: remove this comment thread and keep the text (you can undo)"
-          onClick={(e) => {
-            e.stopPropagation();
-            resolveWithUndo(doc.id, c.id);
-          }}
-        >
-          Resolve
-        </button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {line}
+        {tagButton ?? <span className="am-tag am-tag-comment">{name}</span>}
+        <span className="font-semibold">{replies ? `${replies} ${replies === 1 ? "reply" : "replies"}` : "Comment"}</span>
+        <span className="flex-1" />
+        {!compact && (
+          <>
+            <button
+              type="button"
+              className="am-btn !h-7"
+              aria-label={`Reply to ${name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                useComments.getState().setReplying(doc.id, c.id);
+              }}
+            >
+              Reply
+            </button>
+            <button
+              type="button"
+              className="am-btn !h-7"
+              aria-label={`Resolve ${name}`}
+              title="Resolve: remove this comment thread and keep the text (you can undo)"
+              onClick={(e) => {
+                e.stopPropagation();
+                resolveWithUndo(doc.id, c.id);
+              }}
+            >
+              Resolve
+            </button>
+          </>
+        )}
         {onClose && (
-          <button className="shrink-0 rounded px-1.5 text-[13px] leading-none text-muted hover:bg-hover hover:text-fg" aria-label="Close" title="Close" onClick={onClose}>
+          <button type="button" className="am-btn am-btn-icon am-btn-quiet !h-7" aria-label="Close" title="Close" onClick={onClose}>
             ×
           </button>
         )}
       </div>
-      <div className="mt-1 whitespace-pre-wrap break-words text-fg">{c.body}</div>
-      {c.replies.map((r, i) => (
-        <div key={i} className="mt-2 border-t border-line pt-1.5">
-          <div className="flex items-baseline gap-2">
-            <Byline author={r.author} time={r.time} />
-          </div>
-          <div className="whitespace-pre-wrap break-words text-fg">{r.body}</div>
-        </div>
-      ))}
-      {replying ? (
-        <ReplyBox docId={doc.id} id={c.id} />
-      ) : (
-        <button
-          className="mt-1.5 text-[12px] text-accent hover:underline"
-          onClick={(e) => {
-            e.stopPropagation();
-            useComments.getState().setReplying(doc.id, c.id);
-          }}
-        >
-          Reply
-        </button>
+      {!compact && !brief && (
+        <>
+          <Message author={c.author} time={c.time} body={c.body} />
+          {c.replies.map((r, i) => (
+            <Message key={i} author={r.author} time={r.time} body={r.body} />
+          ))}
+          <Asked doc={doc} c={c} tag={name} selected={focused} />
+          {replying && <ReplyBox docId={doc.id} id={c.id} />}
+        </>
       )}
     </div>
   );
 }
 
-function Composer({ quote }: { quote: string }) {
+/** A comment being written, at its text (board A19). */
+export function Composer({ quote }: { quote: string }) {
   const [value, setValue] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => ref.current?.focus(), []);
+  const short = quote.replace(/\s+/g, " ").trim();
   return (
-    <div className="rounded-md border border-l-4 border-line bg-card px-3 py-2 text-[13px] shadow-md" style={{ borderLeftColor: "var(--comment)" }} data-comment-composer>
-      <div className="mb-1 truncate text-[11px] text-faint" title={quote}>
-        “{quote.replace(/\s+/g, " ")}”
+    <div className="am-card am-card-on flex flex-col gap-1.5 px-2.5 py-2 text-[12px]" data-comment-composer role="group" aria-label="New comment">
+      <span className="am-tag am-tag-comment self-start">new</span>
+      <div className="line-clamp-2 font-semibold break-words" title={quote}>
+        Comment on “{short.length > 80 ? `${short.slice(0, 80)}…` : short}”
       </div>
       <textarea
         ref={ref}
         value={value}
         rows={3}
         placeholder="Add a comment…"
+        aria-label="Comment"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (matches(e, "comment_post")) {
@@ -186,109 +223,86 @@ function Composer({ quote }: { quote: string }) {
             postComment(value);
           } else if (e.key === "Escape") cancelComposer();
         }}
-        className="w-full resize-none rounded border border-control bg-bg px-2 py-1 outline-none focus:border-accent"
+        className="w-full resize-none rounded-lg border border-control bg-bg px-2 py-1.5 outline-none focus:border-accent"
       />
-      <div className="mt-1 flex justify-end gap-1">
-        <button className="rounded px-2 py-0.5 text-[11.5px] text-muted hover:bg-hover" onClick={cancelComposer}>
-          Cancel
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" disabled={!value.trim()} className="am-btn am-btn-primary !h-7" aria-keyshortcuts="Meta+Enter" onClick={() => postComment(value)}>
+          Comment <kbd className="am-kbd">⌘↵</kbd>
         </button>
-        <button disabled={!value.trim()} className="rounded bg-primary px-2 py-0.5 text-[11.5px] text-primary-fg disabled:opacity-40" onClick={() => postComment(value)}>
-          Comment ⌘↵
+        <button type="button" className="am-btn !h-7" aria-keyshortcuts="Escape" onClick={cancelComposer}>
+          Cancel <kbd className="am-kbd">Esc</kbd>
         </button>
+        <button type="button" disabled={!value.trim()} className="am-btn !h-7" data-testid="comment-ask" title="Write the comment and send it to the agent as a message" onClick={() => void postAndAsk(value)}>
+          Also ask the agent
+        </button>
+      </div>
+      <div className="text-faint">
+        Stored in the file as an <code className="font-mono">&lt;!--amark: …--&gt;</code> marker.
       </div>
     </div>
   );
 }
 
+/** Where the comment's text is on screen, asked of the visible editor. */
+function anchorOf(doc: Doc, id: string): number | null {
+  const b = getCommentBackend(doc.id, doc.view);
+  const c = b?.comments().find((x) => x.id === id);
+  return b && c ? b.anchorTop(c) : null;
+}
+
+export function composerAnchor(doc: Doc, token: unknown): number | null {
+  return getCommentBackend(doc.id, doc.view)?.anchorTop({ anchorFrom: (token as { from: number }).from } as Comment) ?? null;
+}
+
 /**
- * Comment cards in a right gutter, each aligned with the start of its anchor. Positions are read from
- * the active editor (viewport Y) and refreshed on scroll, resize and document changes.
+ * A comment card over the editor, on the clicked anchor or chip: where the margin is a strip, and in
+ * the Source view. Positions are read from the active editor and refreshed on scroll and resize.
  */
-export function CommentGutter({ doc, host, mode }: { doc: Doc; host: RefObject<HTMLElement | null>; mode: CommentMode }) {
-  const visible = mode !== "none";
+export function CommentPopover({ doc, host, mode }: { doc: Doc; host: RefObject<HTMLElement | null>; mode: CommentMode }) {
   const popover = mode === "popover";
   const popoverId = useComments((s) => s.popover[doc.id] ?? null);
   const composer = useComments((s) => (s.composer?.docId === doc.id ? s.composer : null));
-  const focusedId = useComments((s) => s.focused[doc.id] ?? null);
   const replyingId = useComments((s) => s.replying[doc.id] ?? null);
   const comments = useMemo(() => parseComments(doc.text), [doc.text]);
-  const gutter = useRef<HTMLDivElement>(null);
-  const [anchors, setAnchors] = useState<Record<string, number>>({});
-  const [composerTop, setComposerTop] = useState(0);
-  const [heights, setHeights] = useState<Record<string, number>>({});
-  const nodes = useRef(new Map<string, HTMLElement>());
+  const layer = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [y, setY] = useState<number | null>(null);
+  const [height, setHeight] = useState(140);
+  const shown = comments.find((c) => c.id === popoverId) ?? null;
+  const open = popover && (composer !== null || shown !== null);
 
   const measure = useCallback(() => {
-    const g = gutter.current;
-    const b = getCommentBackend(doc.id, doc.view);
-    if (!g || !b) return;
-    const base = g.getBoundingClientRect().top;
-    const byId = new Map(b.comments().map((c) => [c.id, c]));
-    const next: Record<string, number> = {};
-    for (const c of comments) {
-      const bc = byId.get(c.id);
-      const y = bc ? b.anchorTop(bc) : null;
-      if (y !== null) next[c.id] = y - base;
-    }
-    setAnchors((prev) => {
-      const keys = Object.keys(next);
-      return keys.length === Object.keys(prev).length && keys.every((k) => Math.abs((prev[k] ?? -9999) - next[k]!) < 0.5) ? prev : next;
-    });
-    if (composer) {
-      const y = b.anchorTop({ anchorFrom: (composer.token as { from: number }).from } as Comment);
-      if (y !== null) setComposerTop(y - base);
-    }
-  }, [comments, composer, doc.id, doc.view]);
+    const base = layer.current?.getBoundingClientRect().top;
+    if (base === undefined) return;
+    const at = composer ? composerAnchor(doc, composer.token) : shown ? anchorOf(doc, shown.id) : null;
+    setY(at === null ? null : at - base);
+  }, [composer, shown, doc]);
 
+  // Runs after every render on purpose; state changes only when a number does.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    if (visible) measure();
-  }, [visible, measure, doc.text, focusedId]);
+    if (!open) return;
+    measure();
+    if (box.current) setHeight(box.current.offsetHeight || 140);
+  });
 
   useEffect(() => {
     const h = host.current;
-    if (!h || !visible) return;
+    if (!h || !open) return;
     let raf = 0;
     const schedule = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(measure);
     };
     h.addEventListener("scroll", schedule, true);
-    const ro = new ResizeObserver(schedule);
-    ro.observe(h);
-    // Content height changes when lines wrap or the editor measures itself: positions move with it.
-    const observed = new Set<Element>();
-    const observeContent = () =>
-      h.querySelectorAll(".cm-content, .ProseMirror").forEach((el) => {
-        if (!observed.has(el)) {
-          observed.add(el);
-          ro.observe(el);
-        }
-      });
-    observeContent();
-    const timers = [400, 1200].map((ms) =>
-      setTimeout(() => {
-        observeContent(); // the Formatted editor is created asynchronously
-        schedule();
-      }, ms),
-    ); // editors finish layout shortly after mount
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    ro?.observe(h);
     return () => {
       cancelAnimationFrame(raf);
-      timers.forEach(clearTimeout);
       h.removeEventListener("scroll", schedule, true);
-      ro.disconnect();
+      ro?.disconnect();
     };
-  }, [host, visible, measure, doc.view]);
-
-  // Card heights are only known after rendering: re-measure after every render (state only changes when a height does).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => {
-    const next: Record<string, number> = {};
-    for (const [id, el] of nodes.current) next[id] = el.offsetHeight;
-    setHeights((prev) => {
-      const k = Object.keys(next);
-      return k.length === Object.keys(prev).length && k.every((x) => prev[x] === next[x]) ? prev : next;
-    });
-  });
+  }, [host, open, measure]);
 
   // A card opened in one view does not pop up again by itself in the other.
   const view = useRef(doc.view);
@@ -316,74 +330,15 @@ export function CommentGutter({ doc, host, mode }: { doc: Doc; host: RefObject<H
     };
   }, [popover, popoverId, doc.id]);
 
-  if (!visible) return null;
-
-  if (popover) {
-    const shown = comments.find((c) => c.id === popoverId && c.id in anchors);
-    const y = composer ? composerTop : shown ? anchors[shown.id]! : 0;
-    if (!composer && !shown) return <div ref={gutter} className="pointer-events-none absolute inset-0" />;
-    const hostH = host.current?.clientHeight ?? 600;
-    const h = heights[composer ? "__new" : shown!.id] ?? 140;
-    const top = Math.max(8, Math.min(y + 28, hostH - h - 8));
-    return (
-      <div ref={gutter} className="comment-popover-layer pointer-events-none absolute inset-0 z-20">
-        <div
-          ref={(el) => {
-            const k = composer ? "__new" : shown!.id;
-            if (el) nodes.current.set(k, el);
-            else nodes.current.delete(k);
-          }}
-          className="comment-popover pointer-events-auto absolute right-3 shadow-lg"
-          style={{ top, width: "min(340px, calc(100% - 24px))" }}
-        >
-          {composer ? (
-            <Composer quote={composer.quote} />
-          ) : (
-            <Card doc={doc} c={shown!} focused replying={replyingId === shown!.id} onClose={() => useComments.getState().setPopover(doc.id, null)} />
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Stack cards so none overlap, keeping each as near its anchor as possible.
-  const items = comments
-    .map((c) => ({ id: c.id, c, y: anchors[c.id] ?? 0, known: c.id in anchors }))
-    .sort((a, b) => a.y - b.y);
-  const placed = new Map<string, number>();
-  let bottom = -Infinity;
-  const entries: Array<{ kind: "c"; id: string; c: Comment } | { kind: "new"; id: string }> = items.map((i) => ({ kind: "c", id: i.id, c: i.c }));
-  const ys = new Map(items.map((i) => [i.id, i.y]));
-  if (composer) {
-    entries.push({ kind: "new", id: "__new" });
-    ys.set("__new", composerTop);
-  }
-  entries.sort((a, b) => ys.get(a.id)! - ys.get(b.id)!);
-  for (const e of entries) {
-    const y = Math.max(ys.get(e.id)!, bottom + 8);
-    placed.set(e.id, y);
-    bottom = y + (heights[e.id] ?? 80);
-  }
-
+  if (!popover) return null;
+  if (!open) return <div ref={layer} className="pointer-events-none absolute inset-0" />;
+  const hostHeight = host.current?.clientHeight || 600;
+  const top = Math.max(8, Math.min((y ?? 0) + 28, hostHeight - height - 8));
   return (
-    <div ref={gutter} className="comment-rail pointer-events-none absolute top-0 right-0 bottom-0 z-10 overflow-hidden border-l border-line" style={{ width: GUTTER_WIDTH }}>
-      {entries.map((e) => (
-        <div
-          key={e.id}
-          ref={(el) => {
-            if (el) nodes.current.set(e.id, el);
-            else nodes.current.delete(e.id);
-          }}
-          className="pointer-events-auto absolute right-3 left-1"
-          style={{ top: placed.get(e.id) ?? 0 }}
-        >
-          {e.kind === "new" ? (
-            <Composer quote={composer!.quote} />
-          ) : (
-            <Card doc={doc} c={e.c} focused={focusedId === e.id} replying={replyingId === e.id} />
-          )}
-        </div>
-      ))}
+    <div ref={layer} className="comment-popover-layer pointer-events-none absolute inset-0 z-20">
+      <div ref={box} className="comment-popover pointer-events-auto absolute right-3 shadow-[var(--shadow-pop)]" style={{ top, width: "min(340px, calc(100% - 24px))", visibility: y === null ? "hidden" : undefined }}>
+        {composer ? <Composer quote={composer.quote} /> : <CommentCard doc={doc} c={shown!} focused replying={replyingId === shown!.id} onClose={() => useComments.getState().setPopover(doc.id, null)} />}
+      </div>
     </div>
   );
 }

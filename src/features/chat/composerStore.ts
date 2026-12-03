@@ -21,6 +21,9 @@ export interface Prefill {
 }
 
 interface ComposerState {
+  /** What is being written, kept here so that it moves between the agent line and the pane. */
+  draft: string;
+  setDraft: (draft: string) => void;
   images: PendingImage[];
   attachments: PendingAttachment[];
   addImages: (sources: Array<{ blob: Blob; name?: string }>) => Promise<void>;
@@ -56,6 +59,8 @@ const fail = (message: string) => useUi.getState().notify(message, "error");
 let nextKey = 1;
 
 export const useComposer = create<ComposerState>((set, get) => ({
+  draft: "",
+  setDraft: (draft) => set({ draft }),
   images: [],
   attachments: [],
 
@@ -153,12 +158,14 @@ export function withPrefill(now: string, incoming: readonly Prefill[]): string {
 }
 
 /**
- * File drops reach the window as paths and a position. Images dropped on the chat panel go to the
+ * File drops reach the window as paths and a position. Images dropped on the chat go to the
  * composer; the paths it did not take are returned for the window to handle as usual.
  */
 export function takeChatDrop(paths: string[], position: { x: number; y: number }): string[] {
-  const panel = document.querySelector('[data-testid="chat-panel"]');
-  if (!panel || !dropIsInside(position, useSettings.getState().prefs.zoom ?? 1, panel.getBoundingClientRect())) return paths;
+  // The chat in the pane, or the agent line under the document.
+  const zoom = useSettings.getState().prefs.zoom ?? 1;
+  const onChat = [...document.querySelectorAll('[data-testid="chat-panel"], [data-testid="agent-line"]')].some((el) => dropIsInside(position, zoom, el.getBoundingClientRect()));
+  if (!onChat) return paths;
   const images = paths.filter((p) => IMAGE_PATH.test(p));
   if (images.length > 0) void useComposer.getState().addImagePaths(images);
   return paths.filter((p) => !IMAGE_PATH.test(p));

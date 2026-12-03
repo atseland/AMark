@@ -3,13 +3,13 @@ import { errorMessage, reviewIpc, type Snapshot, type SnapshotMeta } from "../..
 import { useDocuments } from "../../stores/documents";
 import { useUi } from "../../stores/ui";
 import { applyThroughEditor } from "../review/apply";
+import type { Lane } from "../review/lanes";
 import { flushEditors } from "../editor/formatCommands";
 import { getReview } from "../review/store";
 import { setBaseline } from "../review/service";
 
 interface Viewing {
   snapshot: Snapshot;
-  compare: boolean;
   /** Set when the text is a git commit's version of the file (the snapshot is synthetic, id -1). */
   git?: { hash: string; short: string; lossy?: boolean };
 }
@@ -22,6 +22,17 @@ interface VersionsState {
 }
 
 export const useVersions = create<VersionsState>(() => ({ byPath: {}, viewing: {} }));
+
+/** Said when a command that writes into the document is used while an old version is read. */
+export const READING_VERSION = "You are reading an old version, which is read only. Go back to the document (Esc) first.";
+
+/**
+ * Whether an old version stands in this document's place. Commands that change the document are
+ * refused meanwhile: the live text is behind the view, out of sight.
+ */
+export function viewingVersion(docId: string | null | undefined): boolean {
+  return !!docId && !!useVersions.getState().viewing[docId];
+}
 
 export async function loadVersions(path: string): Promise<SnapshotMeta[]> {
   const list = await reviewIpc.snapshotList(path);
@@ -73,7 +84,7 @@ export async function deleteVersion(path: string, id: number): Promise<void> {
 
 export async function showVersion(docId: string, id: number): Promise<Snapshot> {
   const snapshot = await reviewIpc.snapshotGet(id);
-  useVersions.setState((s) => ({ viewing: { ...s.viewing, [docId]: { snapshot, compare: false } } }));
+  useVersions.setState((s) => ({ viewing: { ...s.viewing, [docId]: { snapshot } } }));
   return snapshot;
 }
 
@@ -85,20 +96,13 @@ export function closeVersionView(docId: string): void {
   });
 }
 
-export function toggleCompare(docId: string): void {
-  useVersions.setState((s) => {
-    const v = s.viewing[docId];
-    return v ? { viewing: { ...s.viewing, [docId]: { ...v, compare: !v.compare } } } : s;
-  });
-}
-
 /**
  * Replace the document with `text` after keeping the current text as a version. The editors are
  * flushed first (their pending typing is part of "current"), and the text is re-verified after the
  * checkpoint was written: if it moved meanwhile, the newer text is checkpointed too, so what is
  * replaced is always exactly what was saved.
  */
-async function checkpointThenApply(docId: string, text: string, beforeApply?: () => void): Promise<string> {
+async function checkpointThenApply(docId: string, text: string, lane: Lane, beforeApply?: () => void): Promise<string> {
   for (let attempt = 0; attempt < 4; attempt++) {
     flushEditors(docId);
     const d = docOf(docId);
@@ -108,24 +112,29 @@ async function checkpointThenApply(docId: string, text: string, beforeApply?: ()
     flushEditors(docId);
     if (docOf(docId).text === checkpointed) {
       beforeApply?.(); // e.g. a cancelled agent request must not apply late
-      applyThroughEditor(docId, text, "app");
+      applyThroughEditor(docId, text, lane);
       return d.path;
     }
   }
   throw new Error("The document keeps changing; try the restore again.");
 }
 
-/** Restore a version: the current text is kept as a version first, and the change is one undo step. */
-export async function restoreVersion(docId: string, id: number, beforeApply?: () => void): Promise<void> {
+/**
+ * Restore a version: the current text is kept as a version first, and the change is one undo step.
+ * `lane` writes it (round 7, Fable A): an agent's restore is that agent call's edit; the user's is
+ * Writer not known (`unknown`): a version is no proof of who wrote the text it holds, so a restore
+ * never makes text yours.
+ */
+export async function restoreVersion(docId: string, id: number, beforeApply?: () => void, lane: Lane = "unknown"): Promise<void> {
   const snap = await reviewIpc.snapshotGet(id);
-  const path = await checkpointThenApply(docId, snap.content, beforeApply);
+  const path = await checkpointThenApply(docId, snap.content, lane, beforeApply);
   closeVersionView(docId);
   await loadVersions(path);
 }
 
 /** Restore text shown in a read-only pane (a git commit's version): same safety copy and undo step as `restoreVersion`. */
 export async function restoreText(docId: string, text: string): Promise<void> {
-  const path = await checkpointThenApply(docId, text);
+  const path = await checkpointThenApply(docId, text, "unknown");
   closeVersionView(docId);
   await loadVersions(path);
 }
@@ -140,6 +149,8 @@ export function versionLabel(m: SnapshotMeta): string {
   switch (m.cause) {
     case "manual":
       return "Saved version";
+    case "first opened":
+      return "First opened";
     case "outside write":
       return "Before an outside change";
     case "before restore":

@@ -26,13 +26,13 @@ export function splitColumns(groups: Group[]): [Group[], Group[]] {
 function Section({ group }: { group: Group }) {
   return (
     <section className="mb-4">
-      <h3 className="mb-1 text-[11px] uppercase tracking-wide text-faint">{group.group}</h3>
+      <h3 className="mb-1 text-[12px] uppercase tracking-wide text-faint">{group.group}</h3>
       <ul className="text-[12.5px]">
         {group.commands.map((c) => (
           <li key={c.id} data-command={c.id} className="flex items-baseline justify-between gap-4 border-b border-line py-1 last:border-0">
             <span>
               {c.title}
-              {c.note && <span className="ml-1.5 text-[11px] text-faint">{c.note}</span>}
+              {c.note && <span className="ml-1.5 text-[12px] text-faint">{c.note}</span>}
             </span>
             <span className="flex shrink-0 gap-2">
               {c.keys.map((k) => (

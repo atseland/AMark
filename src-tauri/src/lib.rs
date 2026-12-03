@@ -64,9 +64,7 @@ fn queue_open(app: &tauri::AppHandle, paths: Vec<String>) {
     let _ = app.emit("amark://pending-open", ());
     // `get_window`: with the browser's child webview the main window is no longer a "webview window".
     if let Some(w) = app.get_window(MAIN_WINDOW) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+        window::bring_forward(&w);
     }
 }
 
@@ -107,11 +105,12 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             queue_open(app, argv.into_iter().skip(1).filter(|a| is_openable(a)).collect());
             if let Some(w) = app.get_window(MAIN_WINDOW) {
-                let _ = w.set_focus();
+                window::bring_forward(&w);
             }
         }));
     }
-    let app = builder
+    #[allow(unused_mut)]
+    let mut app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().data_dir()?.join(APP_DIR_NAME);
@@ -191,6 +190,8 @@ pub fn run() {
             browser::browser_reload,
             browser::browser_stop,
             browser::browser_open_external,
+            browser::browser_link_destination,
+            browser::browser_follow_link,
             browser::browser_snapshot_image,
             browser::browser_has_focus,
             browser::browser_focus_main,
@@ -206,6 +207,7 @@ pub fn run() {
             agent::agent_providers,
             agent::agent_cli_status,
             agent::agent_sessions_list,
+            agent::agent_sessions_mentioning,
             agent::agent_session_create,
             agent::agent_session_delete,
             agent::agent_items,
@@ -237,6 +239,8 @@ pub fn run() {
             review::conflict_set_cmd,
             review::agent_reason_set,
             review::agent_reasons_get,
+            review::agent_turn_edits,
+            review::review_pending,
             versions::snapshot_create,
             versions::snapshot_list,
             versions::snapshot_get,
@@ -286,6 +290,7 @@ pub fn run() {
             cli::install::cli_install_status,
             watch::watch_paths,
             window::set_menu_checked,
+            window::set_menu_label,
             images::image_save,
             images::image_import,
             images::image_fetch_remote,
@@ -294,6 +299,11 @@ pub fn run() {
         ]))
         .build(tauri::generate_context!())
         .expect("error while building AMark");
+    // A background verification run can never become the active app (see `window::background`).
+    #[cfg(target_os = "macos")]
+    if window::background() {
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+    }
 
     app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event {

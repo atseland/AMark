@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { browserEvents, browserIpc, errorMessage, type BrowserFindResult, type BrowserNavState } from "../../lib/ipc";
 import { isPanelShown, useLayout } from "../../stores/layout";
 import { useUi } from "../../stores/ui";
+import { leaveFocusMode } from "../writing/modes";
+import { slotSeen } from "./useSlotBounds";
 
 export const EMPTY_NAV: BrowserNavState = {
   url: "",
@@ -257,7 +259,12 @@ export async function startBrowserBridge(): Promise<() => void> {
     if (s.activeTab !== useBrowser.getState().nav.activeTab) useBrowserFind.setState({ open: false, result: null });
     useBrowser.getState().setNav(s);
   });
-  const un2 = await browserEvents.onShow(() => useLayout.getState().setVisible("browser", true));
+  const un2 = await browserEvents.onShow(() => {
+    // Focus mode stands, unless the page has never had a place on screen: then none can be made.
+    if (!slotSeen()) leaveFocusMode();
+    useLayout.getState().setVisible("browser", true);
+  });
+  const stopQuestions = announceQuestions();
   // Debugging/verification handle, like `__amark` (see docs/DEVLOG.md).
   (window as unknown as { __amarkBrowser?: object }).__amarkBrowser = { useBrowser, useBrowserFind, useTabSpotlight, focusBrowserTab };
   void browserIpc
@@ -265,6 +272,7 @@ export async function startBrowserBridge(): Promise<() => void> {
     .then((s) => useBrowser.getState().setNav(s))
     .catch(() => undefined);
   return () => {
+    stopQuestions();
     un1();
     un2();
   };
@@ -298,4 +306,37 @@ export async function handleModL(): Promise<void> {
   }
   const active = document.activeElement as HTMLElement | null;
   active?.dispatchEvent(new KeyboardEvent("keydown", { key: "l", code: "KeyL", metaKey: true, bubbles: true, cancelable: true }));
+}
+
+const questionOf = (nav: BrowserNavState): Array<[string, string]> => [
+  ...(nav.auth ? [[`auth:${nav.auth.id}`, `${nav.auth.host} asks you to sign in. Type in the browser yourself; the agent never sees it.`] as [string, string]] : []),
+  ...nav.downloads
+    .filter((d) => d.status === "waiting")
+    .map((d): [string, string] => [`download:${d.id}`, `Download ${d.fileName}? ${d.byAgent ? "Started by the agent" : "From your tab"}. The browser pane asks whether to save it.`]),
+];
+
+/**
+ * Says sign-in and download questions to screen readers when they appear, from a region outside the
+ * panels, so that one is heard while the browser is not on screen.
+ */
+export function announceQuestions(): () => void {
+  const region = document.createElement("div");
+  region.setAttribute("role", "status");
+  region.setAttribute("aria-live", "polite");
+  region.dataset.testid = "browser-announcer";
+  region.className = "sr-only";
+  document.body.appendChild(region);
+  const heard = new Set<string>();
+  const apply = (nav: BrowserNavState) => {
+    const fresh = questionOf(nav).filter(([id]) => !heard.has(id));
+    fresh.forEach(([id]) => heard.add(id));
+    if (fresh.length) region.textContent = fresh.map(([, words]) => words).join(" ");
+    else if (!questionOf(nav).length) region.textContent = "";
+  };
+  apply(useBrowser.getState().nav);
+  const un = useBrowser.subscribe((s) => apply(s.nav));
+  return () => {
+    un();
+    region.remove();
+  };
 }

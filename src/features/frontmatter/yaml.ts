@@ -54,6 +54,17 @@ export function stripFrontMatter(text: string): string {
 }
 
 /** A one-line summary for the collapsed bar: the title, else the first key. */
+/** The collapsed front matter as one line: "owner: platform · status: draft". */
+export function frontLine(yaml: string, most = 4): string {
+  const parts = yaml.split("\n").flatMap((l) => {
+    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*$/.exec(l);
+    if (!m) return [];
+    const value = m[2]!.replace(/^["']|["']$/g, "");
+    return [value && value !== "|" && value !== ">" ? `${m[1]}: ${value}` : m[1]!];
+  });
+  return `${parts.slice(0, most).join(" · ")}${parts.length > most ? " · …" : ""}`;
+}
+
 export function frontSummary(yaml: string): string {
   const title = /^title\s*:\s*(.+)$/m.exec(yaml);
   if (title) return title[1]!.replace(/^["']|["']$/g, "").trim();

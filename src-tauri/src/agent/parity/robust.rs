@@ -2,7 +2,8 @@
 //! a session, and a chat resumed after its agent's program went away (and came back). A crash in
 //! the middle of a turn is a golden scenario (`scenarios::the_agent_dies_in_the_middle_of_a_turn`).
 
-use super::host::{workspace, World};
+use super::host::{workspace, Reply, World};
+use crate::sync::LockExt;
 use super::stubs;
 use crate::agent::items::{Item, ItemKind};
 use crate::agent::manager::Outgoing;
@@ -33,6 +34,45 @@ fn setup(root: &Path, turns: Value) -> std::path::PathBuf {
 fn reads_as_signed_out(text: &str) -> bool {
     let t = text.to_lowercase();
     ["authentication_error", "not logged in", "not signed in"].iter().any(|w| t.contains(w))
+}
+
+/// M9 fixes from phase 6, 8: the browser hears that a turn ended, so a tab's mark does not say
+/// "acting" after the agent is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_turn_is_told_to_the_browser() {
+    for stub in stubs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let ws = setup(&root, json!([[{"say": "one"}]]));
+        let providers = Providers::new(vec![stub.install(&root.join("stub"))]);
+        let mut world = World::start(&root, providers).await;
+        let session = world.manager().create_session(&world.host, stub.id(), Some(ws.display().to_string()), None).unwrap().id;
+        send(&mut world, &session, "first").await;
+        assert!(world.test.turns_ended.lock_safe().contains(&session), "{}", stub.id().as_str());
+        world.quit().await;
+    }
+}
+
+/// M9 fixes from phase 6, round 2, 14: the end of one chat's turn took the marks of every tab away,
+/// also those another chat, still working, had just left. A tab's mark now belongs to the chat whose
+/// call made it, and the end of a turn names its chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tab_mark_belongs_to_the_chat_that_made_it() {
+    for stub in stubs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let ws = setup(&root, json!([[{"mcp": {"tool": "browser_snapshot", "input": {}}}, {"say": "read"}]]));
+        let providers = Providers::new(vec![stub.install(&root.join("stub"))]);
+        let mut world = World::start(&root, providers).await;
+        let session = world.manager().create_session(&world.host, stub.id(), Some(ws.display().to_string()), None).unwrap().id;
+        world.manager().send(&world.host, &session, Outgoing { text: "read the page".into(), images: vec![], attachments: vec![] }, None).await.unwrap();
+        world.until_idle(&session, &mut VecDeque::from([Reply::Answer("once")]), None, None).await;
+        let by = world.test.browser_by.lock_safe().clone();
+        assert!(!by.is_empty(), "{}: the page was read", stub.id().as_str());
+        assert!(by.iter().all(|b| b.as_deref() == Some(session.as_str())), "{}: every use is the chat's: {by:?}", stub.id().as_str());
+        assert_eq!(world.test.turns_ended.lock_safe().as_slice(), std::slice::from_ref(&session), "{}", stub.id().as_str());
+        world.quit().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

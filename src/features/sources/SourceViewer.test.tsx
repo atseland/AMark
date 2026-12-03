@@ -7,12 +7,12 @@ const tauri = vi.hoisted(() => ({ invoke: vi.fn<(cmd: string, args?: Record<stri
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => undefined) }));
 
-import { useLayout } from "../../stores/layout";
+import { isPanelShown, useLayout } from "../../stores/layout";
 import { BrowserPanel } from "../browser/BrowserPanel";
 import { useOverlays } from "../browser/overlay";
 import { EMPTY_NAV, useBrowser } from "../browser/store";
 import { useCapture } from "./captureStore";
-import { startSourceViewer } from "./start";
+import { elsewhere, startSourceViewer } from "./start";
 import { fakeCommands, QUOTE, source, TEXT } from "./testSources";
 import { openSourceViewer } from "./viewer";
 import { useSourceViewer } from "./viewerStore";
@@ -74,6 +74,9 @@ describe("the viewer in the browser panel", () => {
     expect($('[aria-label="Address"]')).toBeNull();
     expect($("[data-quote]")!.textContent).toBe(QUOTE);
     expect($('[data-testid="source-text"]')!.textContent).toBe(TEXT);
+    // The quote comes first: the picture of the page is shown on request.
+    expect($('img[alt^="Screenshot"]')).toBeNull();
+    await act(async () => void $('section[aria-label="Screenshot"] button')!.click());
     expect($('img[alt^="Screenshot"]')!.getAttribute("src")).toBe(`amark-source://localhost/${ID}/shot.png`);
     expect($('[data-testid="source-url"]')!.textContent).toBe(source().final_url);
     expect(document.activeElement).toBe($('[data-testid="source-viewer"]'));
@@ -91,11 +94,12 @@ describe("the viewer in the browser panel", () => {
     expect($('[data-testid="source-viewer"]')!.querySelectorAll("img, script, b")).toHaveLength(0);
   });
 
-  it("is labelled a captured copy, and no tab shows as selected meanwhile", async () => {
+  it("is labelled a captured copy, and takes the browser tabs' place meanwhile", async () => {
     expect($('[role="tab"]')!.getAttribute("aria-selected")).toBe("true");
     await open();
     expect($('[data-testid="captured-copy"]')!.textContent).toBe("Captured copy");
-    expect($('[role="tab"]')!.getAttribute("aria-selected")).toBe("false");
+    expect($('[data-testid="captured-copy"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect($('[role="tab"]')).toBeNull();
     expect($('[role="tabpanel"]')!.getAttribute("aria-label")).toBe("Captured copy");
     await click("Close source viewer");
     expect($('[role="tab"]')!.getAttribute("aria-selected")).toBe("true");
@@ -136,12 +140,66 @@ describe("the viewer in the browser panel", () => {
     expect(useSourceViewer.getState().request).toBeNull();
   });
 
-  it("goes when the user picks a tab, even the one already active", async () => {
+  it("goes when another tab comes up (a card's tab link, the agent)", async () => {
     await open();
-    await act(async () => void $('[role="tab"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    const tabs = useBrowser.getState().nav.tabs;
+    await act(async () => useBrowser.getState().setNav({ ...useBrowser.getState().nav, activeTab: 2, tabs: [...tabs, { ...tabs[0]!, id: 2 }] }));
     await pause(100);
     expect($('[data-testid="source-viewer"]')).toBeNull();
     expect(visible()).toBe(true);
+  });
+
+  it("switches to the live page in a tab of its own and back, and goes when that tab leaves the site", async () => {
+    const nav = () => useBrowser.getState().nav;
+    tauri.invoke.mockImplementation(fakeCommands({ [ID]: { meta: source(), text: TEXT } }, { browser_tab_new: () => 2 }));
+    await open();
+    await act(async () => void $('[data-testid="live-page"]')!.click());
+    const live = (url: string) => act(async () => useBrowser.getState().setNav({ ...nav(), url, activeTab: 2, tabs: [nav().tabs[0]!, { ...nav().tabs[0]!, id: 2, url }] }));
+    await live(PAGE);
+    await pause(150);
+    // The page itself is on screen, under the same rows, with its own address.
+    expect(visible()).toBe(true);
+    expect($('[data-testid="source-viewer"]')).toBeNull();
+    expect($('[data-testid="live-page"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect($('[aria-label="Address"]')).not.toBeNull();
+    await act(async () => void $('[data-testid="captured-copy"]')!.click());
+    await pause(100);
+    expect(visible()).toBe(false);
+    expect($('[data-testid="source-viewer"]')).not.toBeNull();
+    await act(async () => void $('[data-testid="live-page"]')!.click());
+    await live("https://elsewhere.test/");
+    expect($('[data-testid="viewer-bar"]')).toBeNull();
+    expect(useSourceViewer.getState().request).toBeNull();
+  });
+
+  it("round 2, 6: beside the mark, a capture without a title is named by its address; the footnote's title is “cited as”", async () => {
+    const { useCitations } = await import("./store");
+    const { useDocuments } = await import("../../stores/documents");
+    tauri.invoke.mockImplementation(fakeCommands({ [ID]: { meta: source(ID, { title: "" }), text: TEXT } }));
+    const { scanCitations } = await import("./citations");
+    const text = `# T\n\nOne.[^amark-11111111]\n\n[^amark-11111111]: [What the footnote says](https://example.org/notes), accessed 2026-12-02: “${QUOTE}” <!-- amark-cite {"source":"${ID}"} -->\n`;
+    useDocuments.setState({ docs: [{ id: "d", kind: "file", path: "/p/a.md", text, savedText: text, view: "source", status: "ready", saveError: null }], activeId: "d" });
+    const cited = scanCitations(text);
+    expect(cited.map((c) => c.title)).toEqual(["What the footnote says"]);
+    useCitations.setState({ byDoc: { d: cited } });
+    await act(async () => openSourceViewer({ sourceId: ID, quote: QUOTE, label: "amark-11111111" }));
+    await pause(100);
+    expect($('[data-testid="viewer-title"]')!.textContent).toBe(source().final_url);
+    expect($('[data-testid="viewer-cited-as"]')!.textContent).toBe("cited as “What the footnote says”");
+    useCitations.setState({ byDoc: {} });
+  });
+
+  // Review L3: a site is an origin; another port of the cited host is another server.
+  it("takes another port or a downgrade of the cited host for another site, an upgrade for the same", () => {
+    const cited = "http://example.org/notes";
+    expect(elsewhere("https://www.example.org/notes?x", cited)).toBe(false);
+    expect(elsewhere("about:blank", cited)).toBe(false);
+    expect(elsewhere("http://example.org:8080/notes", cited)).toBe(true);
+    expect(elsewhere("https://example.org:8443/notes", "https://example.org/notes")).toBe(true);
+    expect(elsewhere("http://example.org/notes", "https://example.org/notes")).toBe(true);
+    expect(elsewhere("https://example.org.evil.test/", cited)).toBe(true);
+    expect(elsewhere("file:///example.org", cited)).toBe(true);
+    expect(elsewhere("not an address", cited)).toBe(true);
   });
 
   it("stays hidden under an overlay after closing, with a still image of the page", async () => {
@@ -160,7 +218,7 @@ describe("the viewer in the browser panel", () => {
     await act(async () => root.render(<></>));
     await act(async () => useLayout.getState().setVisible("browser", false));
     await act(async () => openSourceViewer({ sourceId: ID }));
-    expect(useLayout.getState().browser.visible).toBe(true);
+    expect(isPanelShown("browser")).toBe(true);
     tauri.invoke.mockClear();
     await act(async () => root.render(<BrowserPanel />));
     await pause(100);
@@ -173,11 +231,10 @@ describe("the viewer in the browser panel", () => {
     expect($('[data-testid="capture"]')!.dataset.captured).toBe("true");
     // The row says where the capture went, and the link goes there.
     await act(async () => void $('[data-testid="capture-saved"]')!.click());
-    expect(useLayout.getState().drawer.visible).toBe(true);
-    expect(useLayout.getState().drawerTab).toBe("sources");
+    expect(isPanelShown("sources")).toBe(true);
     expect(useCapture.getState().revealed?.sourceId).toBe(ID);
     const notice = $('[data-testid="capture-notice"]')!;
-    await act(async () => void [...notice.querySelectorAll("button")].find((b) => b.textContent === "Open captured copy")!.click());
+    await act(async () => void [...notice.querySelectorAll("button")].find((b) => b.textContent === "View")!.click());
     await pause(100);
     expect(useSourceViewer.getState().request).toEqual({ sourceId: ID });
     await click("Close source viewer");

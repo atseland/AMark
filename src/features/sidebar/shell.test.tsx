@@ -40,9 +40,9 @@ import { Dialog } from "../../components/Dialog";
 import type { TreeNode } from "../../lib/ipc";
 import { useDocuments } from "../../stores/documents";
 import { useFolder } from "../../stores/folder";
-import { DEFAULT_LAYOUT, useLayout } from "../../stores/layout";
+import { DEFAULT_LAYOUT, FRESH_RUNTIME, useLayout } from "../../stores/layout";
 import { noticeDuration, useUi } from "../../stores/ui";
-import { nextSlot } from "../layout/focusCycle";
+import { nextRegion, REGIONS } from "../layout/focusCycle";
 import { Notices } from "../notices/Notices";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { filterShortcuts, splitColumns } from "../shortcuts/ShortcutList";
@@ -83,7 +83,7 @@ beforeEach(() => {
   tauri.taken.clear();
   useDocuments.getState().reset();
   useFolder.setState({ folder: null, tree: null, loading: false });
-  useLayout.setState({ ...DEFAULT_LAYOUT, viewport: 0, keep: null, refused: 0 });
+  useLayout.setState({ ...DEFAULT_LAYOUT, ...FRESH_RUNTIME });
   useTreeUi.setState({ expanded: new Set(), current: null, renaming: null, creating: null, wanted: null });
   useUi.getState().dismissAll();
   useUi.setState({ settingsOpen: false, shortcutsOpen: false });
@@ -104,6 +104,19 @@ describe("the file tree", () => {
     expect(treeKey(open, 0, "ArrowLeft", new Set(["/w/docs"]))).toEqual({ collapse: "/w/docs" });
     expect(treeKey(open, 4, "ArrowDown", new Set())).toBeNull();
     expect(typeAhead(open, 4, "n")).toBe("/w/notes.md");
+  });
+
+  it("a closed folder counts what waits in the files below it (counts roll up; modes stay per file)", async () => {
+    const { useProposals } = await import("../proposals/store");
+    useFolder.setState({ folder: "/w" });
+    useProposals.setState({ unapproved: { "/w/docs/a.md": true, "/w/zed.md": true } as never });
+    await render(<FileTree root={tree} />);
+    const count = () => document.querySelector<HTMLElement>('[data-path="/w/docs"] [data-testid="folder-count"]');
+    expect(count()?.textContent).toBe("1, 1 open item inside");
+    // Unfolded, the files say it themselves.
+    await act(async () => useTreeUi.setState({ expanded: new Set(["/w/docs"]) }));
+    expect(count()).toBeNull();
+    useProposals.setState({ unapproved: {} as never });
   });
 
   it("has one tab stop, unfolds, opens with Return, renames with F2 and asks before the Trash", async () => {
@@ -360,37 +373,56 @@ describe("dialogs", () => {
   });
 });
 
-describe("moving between panels", () => {
-  it("goes round the panels on screen", () => {
-    const shown = ["sidebar", "editor", "chat"] as const;
-    expect(nextSlot(shown, "editor", 1)).toBe("chat");
-    expect(nextSlot(shown, "chat", 1)).toBe("sidebar");
-    expect(nextSlot(shown, "sidebar", -1)).toBe("chat");
-    expect(nextSlot(shown, null, 1)).toBe("sidebar");
-    expect(nextSlot(shown, "browser", -1)).toBe("chat");
+describe("moving between regions", () => {
+  it("goes round the regions on screen", () => {
+    const shown = ["rail", "sidebar", "editor", "margin", "agent"] as const;
+    expect(nextRegion(shown, "editor", 1)).toBe("margin");
+    expect(nextRegion(shown, "agent", 1)).toBe("rail");
+    expect(nextRegion(shown, "rail", -1)).toBe("agent");
+    expect(nextRegion(shown, null, 1)).toBe("rail");
+    expect(nextRegion(shown, "pane", -1)).toBe("agent");
+    expect([...REGIONS]).toEqual(["rail", "sidebar", "editor", "margin", "pane", "agent"]);
   });
 
-  it("F6 moves the keyboard to the next panel", async () => {
+  it("F6 covers the rail, side panel, document, margin, pane and agent line", async () => {
+    useLayout.getState().setVisible("chat", true);
+    useLayout.getState().setVisible("sidebar", true);
     await render(
       <>
-        <div data-panel="sidebar">
-          <button role="tab" aria-selected="true">
-            Files
-          </button>
-        </div>
-        <div data-panel="editor">
+        <nav data-panel="rail">
+          <button aria-pressed="true">Files</button>
+        </nav>
+        <aside data-panel="sidebar">
+          <div role="treeitem" tabIndex={0}>
+            notes
+          </div>
+        </aside>
+        <main data-panel="editor">
           <div data-testid="welcome">
             <button>New draft</button>
           </div>
-        </div>
+        </main>
+        <aside data-panel="margin" tabIndex={-1}>
+          <button>Changes: 0</button>
+        </aside>
+        <aside data-panel="pane">
+          <textarea data-testid="chat-input" aria-label="pane box" />
+        </aside>
+        <section data-panel="agent" tabIndex={-1}>
+          <button>Back to one line</button>
+        </section>
       </>,
     );
-    await act(async () => $('[data-panel="sidebar"] button').focus());
-    runCommand("next_panel");
+    await act(async () => $('[data-panel="rail"] button').focus());
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      runCommand("next_panel");
+      await tick();
+      seen.push((document.activeElement!.closest("[data-panel]") as HTMLElement).dataset.panel!);
+    }
+    expect(seen).toEqual(["sidebar", "editor", "margin", "pane", "agent", "rail"]);
+    runCommand("prev_panel");
     await tick();
-    expect(document.activeElement?.textContent).toBe("New draft");
-    runCommand("next_panel");
-    await tick();
-    expect(document.activeElement?.textContent).toBe("Files");
+    expect(document.activeElement?.textContent).toBe("Back to one line");
   });
 });

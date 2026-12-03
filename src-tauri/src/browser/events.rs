@@ -283,10 +283,24 @@ fn command_key(ev: &NSEvent) -> Option<String> {
     (held == NSEventModifierFlags::Command).then(|| ev.charactersIgnoringModifiers().map(|s| s.to_string())).flatten()
 }
 
+/// The virtual key code of F6 (`kVK_F6`).
+const F6: u16 = 97;
+
+/// F6 or Shift-F6 pressed on its own: `Some(true)` for the way back.
+fn leaving_key(ev: &NSEvent) -> Option<bool> {
+    let flags = ev.modifierFlags();
+    if ev.keyCode() != F6 || flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option | NSEventModifierFlags::Control) {
+        return None;
+    }
+    Some(flags.contains(NSEventModifierFlags::Shift))
+}
+
 /// Watches the app's own event stream (once). `touched(tab)` is called when the user clicks or
 /// types in a tab's view. `shortcut(key, repeated)` is asked about Command shortcuts pressed there;
-/// true takes the key from the page, as a browser does with its own tab keys.
-pub fn install_monitor(touched: impl Fn(u32) + 'static, shortcut: impl Fn(&str, bool) -> bool + 'static) {
+/// true takes the key from the page, as a browser does with its own tab keys. `leave(back)` is
+/// called for F6 / Shift-F6 there: the key never reaches the page, so no page can hold on to the
+/// keyboard.
+pub fn install_monitor(touched: impl Fn(u32) + 'static, shortcut: impl Fn(&str, bool) -> bool + 'static, leave: impl Fn(bool) + 'static) {
     if MONITOR.with(|m| m.replace(true)) || MainThreadMarker::new().is_none() {
         return;
     }
@@ -315,6 +329,12 @@ pub fn install_monitor(touched: impl Fn(u32) + 'static, shortcut: impl Fn(&str, 
                     Some((w, previous, false)) => restore(&w, &previous),
                     _ => {
                         if let Some(tab) = focused_tab(&window) {
+                            if let Some(back) = leaving_key(ev) {
+                                if !ev.isARepeat() {
+                                    leave(back);
+                                }
+                                return std::ptr::null_mut();
+                            }
                             touched(tab);
                             if command_key(ev).is_some_and(|key| shortcut(&key, ev.isARepeat())) {
                                 return std::ptr::null_mut();

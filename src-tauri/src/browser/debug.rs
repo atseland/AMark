@@ -6,7 +6,8 @@
 //! the panel renders), `tab_new` / `tab_close` / `tab_activate`, `{"op":"find","query":"…"}`,
 //! `{"op":"download_respond","allow":bool}`, `{"op":"auth_respond","username":"…","password":"…"}`,
 //! `{"op":"command","id":"…"}` (a menu command), `{"op":"user_key","text":"…"}` (keystrokes as if
-//! the user typed), `{"op":"user_command","text":"w"}` (the same with Command held), `{"op":"focus"}` (who has the keyboard), `{"op":"activate"}`, `{"op":"on_top"}`, `{"op":"assume_visible"}`, `{"op":"note","text":"…"}`.
+//! the user typed), `{"op":"user_command","text":"w"}` (the same with Command held),
+//! `{"op":"user_keycode","code":97}` (a key without text, such as F6), `{"op":"focus"}` (who has the keyboard), `{"op":"activate"}`, `{"op":"on_top"}`, `{"op":"assume_visible"}`, `{"op":"note","text":"…"}`.
 //! `"$ref:<text>"` stands for the ref of the first line containing `<text>` in the last snapshot.
 
 use super::{automation, BrowserOp, DownloadStatus};
@@ -46,7 +47,7 @@ pub fn schedule_from_env(app: &AppHandle) {
                     .await
                     .map(|f| serde_json::to_value(f).unwrap_or(Value::Null))
                     .map_err(|e| e.to_string()),
-                "navigate_user" => super::browser_navigate(app.clone(), text(&step, "url")).await.map(|_| Value::Null).map_err(|e| e.to_string()),
+                "navigate_user" => super::browser_navigate(app.clone(), text(&step, "url"), None).await.map(|_| Value::Null).map_err(|e| e.to_string()),
                 "set_visible" => super::browser_set_visible(app.clone(), step["visible"].as_bool().unwrap_or(true)).await.map(|_| Value::Null).map_err(|e| e.to_string()),
                 "command" => {
                     use tauri::Emitter;
@@ -76,6 +77,7 @@ pub fn schedule_from_env(app: &AppHandle) {
                     }
                     None => Err("no main webview".into()),
                 },
+                "activate" | "on_top" if crate::window::background() => Err("refused in a background run (AMARK_BACKGROUND)".into()),
                 "activate" => app.get_window(crate::MAIN_WINDOW).ok_or_else(|| "no window".to_string()).and_then(|w| w.set_focus().map(|_| Value::Null).map_err(|e| e.to_string())),
                 // Above other windows, so pages count as visible even when the app is not frontmost.
                 "on_top" => app.get_window(crate::MAIN_WINDOW).ok_or_else(|| "no window".to_string()).and_then(|w| w.set_always_on_top(step["on"].as_bool().unwrap_or(true)).map(|_| Value::Null).map_err(|e| e.to_string())),
@@ -84,6 +86,7 @@ pub fn schedule_from_env(app: &AppHandle) {
                 "focus" => focus_report(&app).await,
                 "user_key" => user_keys(&app, &text(&step, "text"), false).await,
                 "user_command" => user_keys(&app, &text(&step, "text"), true).await,
+                "user_keycode" => user_keycode(&app, u16::try_from(step["code"].as_u64().unwrap_or(0)).unwrap_or(0)).await,
                 "bounds" => app
                     .get_webview(&super::label_of(super::active_id(&app)))
                     .ok_or_else(|| "no webview".to_string())
@@ -212,6 +215,27 @@ async fn user_keys(app: &AppHandle, text: &str, command: bool) -> Result<Value, 
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     Ok(Value::Null)
+}
+
+#[cfg(target_os = "macos")]
+async fn user_keycode(app: &AppHandle, code: u16) -> Result<Value, String> {
+    let main = app.get_webview(crate::MAIN_WINDOW).ok_or("no main webview")?;
+    super::native::with_view(&main, move |w| {
+        if let Some(win) = w.window() {
+            // NSF6FunctionKey and its neighbours: the character such a key carries.
+            let carried = if code == 97 { "\u{f709}".to_string() } else { String::new() };
+            let key = super::input::NativeKey { characters: carried.clone(), unshifted: carried, key_code: code, shift: false, function: true };
+            super::events::post_user_key(&win, &key, false);
+        }
+    })
+    .await
+    .map(|_| Value::Null)
+    .ok_or_else(|| "no answer".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn user_keycode(_: &AppHandle, _: u16) -> Result<Value, String> {
+    Err("macOS only".into())
 }
 
 #[cfg(not(target_os = "macos"))]

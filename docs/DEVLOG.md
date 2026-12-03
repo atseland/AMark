@@ -1758,3 +1758,804 @@ Two parity scenarios failed now and then on GitHub's `macos-latest` and passed o
 **How verified**: reproduced first with the old test binary under load (one busy loop per core, tests under `taskpolicy -b`): `site_read` failed 2 of 20 runs with exactly the CI diff. The refusal order did not show in 20 runs here; it follows from the code (`add_blocked` pushed only the card) and the new unit test covers both orders. After the fix, the whole parity suite (`agent::parity`, 52 tests), one busy loop per core: 32 runs, 0 failures. Under `taskpolicy -b` as well, the failing runs (6 of 32 with the first attempt, 2 of 2 of the scenarios while `pnpm test` ran beside them) were the harness starving: many unrelated tests at once, runs of 165 to 320 s, "the turn did not end" (`host.rs`, 30 s), version probes that timed out ("no ACP mode", "Codex did not answer") and what follows from those; the one ordering failure among them was the first attempt's (above). The old binary passed 12 of 12 runs with the busy loops alone: the race needs the throttled setting to show here. `pnpm typecheck`, `pnpm lint`, `pnpm test` (1123 passed, 4 skipped), `cargo clippy --all-targets -- -D warnings`, `cargo test` with pandoc (667 library tests, 7 ignored; 146 `amark-cli`).
 
 **Not verified / limits**: no run in the app window. Two identical calls of an AMark tool made in parallel by the agent are told apart by order only (the MCP request carries no call id); that matches the order of the agent's calls, which is what it sends. Under heavy throttling (`taskpolicy -b`) a run can exceed the harness's 30 s per turn; `AMARK_PARITY_TURN_SECS` now raises it (`host.rs::turn_timeout`, default unchanged) for a slow CI runner.
+## M9 phase 1: shell
+
+The window of `docs/design/m9/SPEC.md`, phase 1. Review, requests and sources are phases 2 and 3; where they will go, this phase keeps the existing UI working in the new place.
+
+**What moved where**
+- **Title bar** (44 px, macOS overlay): document tabs, each with its save state (`saved`, `saving`, `draft`, `conflict`, `deleted`, `save failed`); the "Waiting for you" chip; `[Sidebar] [Margin N] [Web] [Chat]`; `Formatted | Source`; Export. `features/shell/TitleBar.tsx`, `features/workspace/TabStrip.tsx`.
+- **Rail and side panel**: Files, Search, Outline, Versions. Files shows each file's agent mode as a tag (D/A/P/C, `broken` for a policy file that cannot be used), the count of open items and the legend; tags of closed files are asked for a few at a time (`features/policy/treeModes.ts`). The drawer's Versions tab, git section and history are the Versions view (`features/versions/VersionsPanel.tsx`).
+- **The drawer is gone.** Its review list is `features/review/ReviewList.tsx`, shown in the margin until phase 2; Sources is a tenant of the pane.
+- **Margin**: a lane (300 px; 264 under 1360) or a 56 px strip. Comment cards moved into it; their alignment code is now a card slot of its own (`features/margin/AlignedCards.tsx`, `place.ts`). The comment popover stays for the strip and the Source view.
+- **Pane**: `Chat | Web | Sources`, one at a time, only the one shown mounted (`features/pane/Pane.tsx`).
+- **Agent line** (`features/agentline/AgentLine.tsx`): idle one line; working with steps, last message, latest reply, queue, Stop and collapse; "Chat is open in the side pane". It is a view of the chat store; the message box is one hook (`chat/composerField.ts`) with its draft in the composer store, so a half-written message moves with the conversation.
+- **Bars above the document**, at most three: one notice (conflict, broken policy, not approved, deleted file) with "+N notice"; the change bar while a change is on screen, else the formatting bar (Heading, B, I, S, `<>`, Link, Image, Comment, Cite, More, agent mode menu with the four modes and why one applies); find.
+- Front matter is a collapsed line in the document. A remote image has "Allow host" where it stands (`features/images/pmAllowHost.ts`); the banner is gone. Toasts (with the review's Undo and the narrow-window notice) are bottom right of the document column, above the agent line. Export, Insert image and Paste front matter use the shared `Dialog`.
+- **Status bar**: path, mode and why, one context item (tokens; in the Sources pane the citation statuses; `Ln, Col` in Source; HEAD and the reviewed commit in audit; the number of notices; the date of a version being read), agent state.
+- **Menu and keys**: `toggle_drawer` is `toggle_margin` (⌥⌘R), View > Sources is new (no key), F6 / ⇧F6 go round rail, side panel, document, margin, pane, agent line. A lane or pane that goes away with the keyboard in it hands the keyboard on.
+- **Agent tools**: `set_panels` and `get_ui_state` speak of sidebar, margin, browser, chat and sources (`drawer` and `drawer_tab` are removed from the schema); the briefing and tool texts say "review margin".
+
+**Fit rules** (`stores/layoutFit.ts`, replaces `panelFit.ts`). Widths per the spec's table. Under 1100 px the tree is closed and the margin a strip. When room runs out a chat in the pane goes back to its line, then the tree closes, then the margin becomes a strip, then a web or sources pane narrows (to 296 px at least) and is hidden only when the document would get under 360 px. What was just asked for gives way last. Opening the pane closes the tree and makes the margin a strip; both can be asked back beside it, and the user's choices return when it closes.
+
+**Decisions**
+- The reading column is 640 px at the default settings, and scales with "Column width" and "Text size" (`app/reading.ts::readingWidth`); it was `70ch`. The fit rules need it as a number.
+- The layout saved before M9 is migrated (`stores/layout.ts::migrateLayout`): one pane out of browser, chat and drawer sources (the browser first), the drawer's Versions tab into the side panel, its Review tab to the lane. Anything unreadable falls back to the defaults.
+- The margin is `auto` until the user says otherwise: a lane while the document has changes by the agent or from outside, comments, proposals or a conflict, a strip otherwise. The user's own typing does not open it (the page would move under the caret). "Margin N" is filled only while the lane is on screen.
+- A request that waits while the pane does not show the chat is answered in the agent line, with the same `ApprovalCard`. So the web page it may be about stays on screen, as it did when browser and chat stood side by side. Phase 3 places requests (page, margin).
+- Colours are the boards'; control borders are darker than the boards' `line` (3:1), and light `warning` is a step darker than `wait-line` (4.5:1 on hovered chrome). `src/colorTokens.test.ts` now measures every text and boundary pair in both themes.
+- Traffic lights are centred with AppKit (`window.rs::place_traffic_lights`): Tauri's `traffic_light_position` did nothing for a window with child webviews, and AppKit lays the title bar out again when a browser tab is added.
+
+**Differences from the boards, with the reason**
+- System font and the app's reading typography (17 px) instead of Inter 14 px: Inter is not bundled, and the Reading settings apply.
+- The rail has four views (the spec); the Main board draws a fifth (Sources).
+- The tree is a folder tree, not flat paths; changed files and recent files stay below it.
+- Margin: a `Changes | Comments` switch and the old review list; no tags in the text, no change cards (phase 2).
+- The review bar is the old change bar, open only while a change is focused (phase 2).
+- The pane has its switcher on all three tenants (the spec); the Web board draws the browser tabs in that row. The chat's header, permission list and composer are the old ones (phase 3).
+- Cite is a disabled button that says why (phase 3).
+- The Versions view is 264 px (the board) and keeps the existing git section (stage, commit, blame) and history instead of "Commit file…", "Blame" and "Full history".
+- The agent line has an "Open chat in pane" button; choosing another agent there starts a new chat.
+- Narrow title bars: the chip says "Waiting" under 1180 px, the view switch "Fmt | Src" under 900 px, Export is left to the File menu under 880 px. Every tab carries its save state (the spec; the boards show it on the active one).
+- No countdown on the chip or the card (phase 3).
+
+**Seams for phase 2**
+- Lane cards: `LaneCard { id, anchor(): number | null, selected?, node }` into `<AlignedCards host cards>`; the host of a document's editors is `useDocHosts` (`features/editor/hosts.ts`); `placeCards` keeps the selected card at its text and moves the others. Comments come from `useCommentCards(doc, mode)`. Change, proposal and conflict cards join the same array; then `ReviewList` and the switch (`margin/store.ts`) go.
+- Review bar: the middle slot of `shell/DocBars.tsx` (`useReviewOpen`, `ChangeBar` in `review/Banners.tsx`). Audit and propose bars: a `NoticeId` in `shell/notices.ts`, or a bar in `DocBars`.
+- "To review", next undecided file: `sidebar/openCounts.ts` (`useOpenFiles`, `openCount`), `margin/items.ts` (`openItems`).
+
+**Seams for phase 3**
+- Request slot: `<Margin waiting={…} waitingMarker={…}>` in `shell/Shell.tsx` (top of the lane; the strip's marker). Remove `WaitingCards` from `AgentLine.tsx` when requests have their places.
+- Chip: `chat/WaitingChip.tsx` (`showWaiting` focuses the first pending card on screen).
+- Pane: `features/pane/Pane.tsx`; tenants through `useLayout().setVisible("browser" | "chat" | "sources")`.
+- Cite: `CITE_LATER` in `workspace/FormattingBar.tsx`. Focus mode (board A26) is still the old dimming mode.
+
+**Left for phase 4**: the accessibility list of the spec (announcements, ⌥Enter on links, keyboard into the page, tab moves with ⌥⇧ arrows, menu items for mouse-only commands, 12 px for the older panels' small text), the narrow fits end to end, README media.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1155 passed, 4 skipped), `cargo test` (667 library tests, 7 ignored; 146 `amark-cli`), `cargo clippy --all-targets -- -D warnings`. New tests: fit rules (`stores/layoutFit.test.ts`), saved layout and migration (`stores/layout.test.ts`), shell, pane switching, slots, dividers, hand-on of the keyboard (`layout/layoutUi.test.tsx`), lane placement (`margin/lane.test.tsx`), agent line (`agentline/agentLine.test.tsx`), dialogs' focus (`components/dialogs.test.tsx`), "Allow host" (`images/allowHost.test.ts`), contrast (`colorTokens.test.ts`). Real app: debug build with embedded frontend, a profile of its own (`HOME`, `CFFIXED_USER_HOME`), the parity suite's stub agents, a made-up project and a local test page, driven through `AMARK_EVAL`; window-only captures at 1440×900, 1280×800 and 760×600 beside the boards in `docs/media/m9/p1/`. Measured: 48 / 200 / 300 / 600 at 1440, 48 / 180 / 264 / 508 at 1280, document 668 px beside the pane; the native page view covers its slot exactly (also after zooming the window); a pre-M9 layout migrated at start; double click on the title bar zooms and restores (synthetic events through Tauri's drag script).
+
+**Not verified**: dragging the window and double clicking with a real mouse; real keyboard chords; VoiceOver; traffic lights in full screen and the title bar at zoom other than 100 %; real agents (stubs only); the audit, propose and conflict bars in the running app (component tests only).
+
+## M9 phase 2: review in the margin
+
+The margin, the review bar and the many-files views of `docs/design/m9/SPEC.md`. Requests, browser, sources and focus mode are phase 3.
+
+**When a review is open** (`review/openRule.ts`). A file has something to decide when it has at least one undecided item against its baseline: a pending change, an open proposal, or a conflict with the file on disk. Comments are not decisions. The review opens by itself when any of that is somebody else's (an agent's or outside change, a proposal, a conflict). Changes the user typed alone do not open it, because the bar and tags would appear under the caret at the first keystroke; going to one (⌥⌘→, a click on the change, its card) opens it, and "Back to writing" closes it. Once open it stays open while anything is undecided.
+
+**The model**
+- `review/ledger.ts`: numbering and decisions, per file. Changes share one sequence (the letter says who), comments and proposals have one each. A tag keeps its number through accepts, typing inside the change, Undo and a restart; when everything is decided the next item starts at 1. Stored in the new column `working_baselines.ledger`. In audit files the letter follows the commits (an agent as author or co-author is `A`).
+- `review/items.ts` and `session.ts`: the one list of a file (changes, proposals, conflict, comments) that tags, cards, the bar, "To review", outline counts and search tags are made from.
+- `review/pending.ts` and `toReview.ts`: closed files answer from their stored review (`review_pending`: only files AMark keeps a baseline of, below the open folder, at most 2 MB each).
+
+**What is where**
+- Review bar and Review options: `review/ReviewBar.tsx`, `ReviewOptions.tsx`; narrow form ("Accept all", "More") under 800 px of bar. Audit and propose bars: `ModeBars.tsx`.
+- Tags, proposal text, conflict frame, block bar: `review/decor.ts`, drawn by both editor plugins. Comment markers in Source are a tag and a muted `<!--amark: …-->`.
+- Cards: `margin/ReviewMargin.tsx`, `ChangeCards.tsx`, `ConflictCard.tsx`, `proposals/ProposalCard.tsx`, comment cards in `comments/CommentGutter.tsx`; which share a card: `margin/groups.ts`; placement: `place.ts`. In the strip the selected item is a popover (`ItemPopover.tsx`). `ReviewList.tsx` and the `Changes | Comments` switch are gone.
+- "Ask about A3" and "Also ask the agent": `review/ask.ts` sends an ordinary message through `chat/store.send` with the change (tag, file, line, old and new text, reason) attached; the card reads its thread back from the chat's messages by a key line in the attachment (`agent_sessions_mentioning` finds the chats). No second chat.
+- Related items: the MCP server adds `_turn` (chat and user message) to `edit_document`, `insert_text`, `propose_edit` and `add_citation`, after the schema check (schemas are closed, so a client cannot send it). Stored as `agent_reasons.turn` and `Proposal.turn`.
+- Old version: `versions/VersionPane.tsx`, `VersionBar.tsx`, `VersionPaused.tsx`, `marked.ts` (block-paired word diff drawn by a small rehype plugin).
+- ⌥⌘] / ⌥⌘[ are next / previous undecided file (they were the changed git files; the arrows in "Changed files" remain).
+- Database migration 6 adds the two columns.
+
+**Rules chosen here**
+- "A card never moves more than one block from its text": measured for cards as they stand unopened. Where full cards would crowd, they take their one-line form first, and what still would be pushed further is folded into its neighbour. An open card pushes the ones after it down while it is open (as in boards A3 and A12), and moves up if it would hang below the lane.
+- Three or more changes of a block are a stack; a stack that takes in only a thread keeps the block's title and "Accept block".
+- "Accept remaining N" and "Accept all in file (N)" accept pending changes. Proposals and the conflict are decided on their cards; "x of N decided" counts them too.
+- Rejecting a single change now offers Undo.
+
+**Differences from the boards, with the reason**
+- System font and the app's reading typography, as in phase 1; the bar's last action wraps to a second row at 1440, with a dismiss button.
+- "Not approved · outside AMark, 08:12": AMark cannot know which program wrote, so no "git pull"; the time is when it first saw the text.
+- "First opened" can be chosen once the review has compared with something else (that baseline is then kept as the version "First opened"). Files whose baseline had moved before this version have none.
+- "Resolved" in Review options lists what the review has decided; a resolved comment thread is removed from the file, so it cannot be shown.
+- A conflict: the "not approved" notice waits for it and no longer shows its diff meanwhile; with no such notice a short one points to the card. "Keep my version" is filled, as drawn (M7 had no weight on either).
+- A propose file with text changes of its own has the review bar, and the propose bar counts as the least pressing notice (behind "+1 notice" when another waits); with only proposals the propose bar takes the review bar's place.
+- "To review" lists files by path.
+
+**Limits**
+- A card's thread is keyed by the change's old and new text: if that text changes afterwards (further typing in it), or the file is renamed, the thread stays in the chat but leaves the card.
+- Related items exist only for edits and proposals through AMark's tools from its own chats; an agent's own file edits and outside MCP clients carry no turn.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1203 passed, 4 skipped), `cargo test` (671 library tests, 7 ignored; 146 `amark-cli`), `cargo clippy --all-targets -- -D warnings`. New tests: review-open rule, numbering (also across close and reopen through the service), stacking and the one-block rule, ask message shape and thread, related items, to-review order and next file, old-version focus and Esc, Source-view tags, lines and anchoring, announcements, bars, outline counts and search tags. Real app: debug build with embedded frontend, a profile of its own, the stub `claude` making real MCP calls, a made-up git project, driven by `AMARK_EVAL` through `scripts/verify-run.sh` (background, never active), window-only captures at 1440×900 and 1280×800 in `docs/media/m9/p2/`; numbering checked across a restart there. The runs found and led to fixes for: tags without a frame under Milkdown's styles, cards overlapping an answer that arrived, a tag landing on the next block, audit letters, a numbering lost at reopen, and a garbled old-version diff. The earliest captures, before `verify-run.sh` existed, resized the window through System Events.
+
+**Not verified**: real keystrokes and mouse (⌥⌘ chords, Tab to tags in the editors), VoiceOver, real agents (stubs only), the new-comment card with "Also ask the agent" in the running app (jsdom only), performance with 200 changes (phase 4).
+
+## M9 phase 3: agent, browser and sources
+
+Phase 3 of `docs/design/m9/SPEC.md`: requests by what they are about, the Web pane's rows, the
+Sources list and the captured copy, Cite, the selection menu, the chat in the pane, focus mode.
+
+**What is where**
+- **Requests**: `features/chat/placement.ts` (the rule and the countdown, pure), `requests.ts` (the
+  waiting cards of every chat, `showRequest`), `RequestCards.tsx` (margin, web, strip popover, focus
+  popover, the transcript's stub). `WaitingCards` is gone from the agent line. The card has `kbd`s,
+  `aria-keyshortcuts`, "Keys work in a moment." and, when the request ends within 15 minutes, `8:12`
+  and a meter; the chip shows the same.
+- **In the page**: `agent.js` draws a label beside the outline; both hold still with Reduce motion,
+  and so does the flash before an action.
+- **Web pane**: tabs say `waiting` / `reading` / `acting` / `failed` / `sign in`; rows in order
+  notices, "Captured as source", sign-in, download question, find; sign-in and download questions
+  are announced from outside the panels; "Focus page" and F6 (`browser/pageFocus.ts`,
+  `browser/events.rs`).
+- **Sources**: one card per citation (`SourcesTab.tsx`), captured pages not cited with View and
+  Delete; the captured copy with number, status, `1 / 2`, `Captured copy | Live page`, footer, All
+  sources and Re-check all; Enter on a citation mark in both views.
+- **Cite**: `sources/cite.ts` and `CiteDialog.tsx`; `insertCitation` takes `{ at }` (the cursor),
+  `retargetCitation` rewrites a footnote; the editors give the cursor's place in the Markdown
+  (`cursorOffset`; the Formatted view serialises a copy of the document with a mark at the caret).
+- **Selection menu**: B, I, S, `<>`, Link, Comment, Cite, Ask agent, as words.
+- **Chat**: agent line as board A2; the pane as A21 (header, "This chat works in …", transcript, the
+  sign-in error with Copy command and Retry, composer with words and tokens · cost). Chats, New chat
+  with and Permissions close on focus-out.
+- **Focus mode**: only the document, a title line (file, save state, chip, open items, Leave focus)
+  and a status line. A layout flag, so the fit rules, menu checks and F6 follow; the editors stay
+  mounted.
+
+**Decisions**
+- The margin on "auto" opens its lane for a waiting request, as for the agent's changes.
+- A request of another chat is placed too, with the chat's name; Escape in the shown chat is only
+  about that chat.
+- The meter's whole is the time left when the request was first seen.
+- "Ask agent to find a source" keeps today's behaviour: the message is put in the box, not sent.
+- "Capture again" loads the page again (a re-check, which captures it) and opens the picker on the
+  new capture, so that the citation can be moved to it.
+- Asking for a panel (menu, key, a citation, a tab link, Ask agent) ends focus mode.
+
+**Differences from the boards, with the reason**
+- The pane keeps its `Chat | Web | Sources` switcher above the captured copy (phase 1's rule), and
+  the browser tabs stay in view with "Live page", so that the other tabs are in reach.
+- Verified cards show no quote; changed and gone cards have, besides the spec's two actions, "Ask
+  agent to update" and "Remove citation" as links (they were there before).
+- "Captured as source" shows `[n]` only when the document cites that capture; otherwise the title.
+  It keeps a second link, "In Sources".
+- The captured page's screenshot is folded until asked for.
+- "Always in this chat" keeps the line that says how long it lasts (M7), so the card is taller than
+  A7's; with the countdown on screen the end-time sentence is for screen readers only.
+- The selection menu has no "Inline math" (the spec's list); `$…$` and the "/" menu still make it.
+- Attachments of a selection in the Formatted view read "retrieval.md, selection", not a line number.
+- Focus mode dims the other paragraphs to 0.68 (was 0.3), for contrast.
+- The model picker is in the chat header as a native list ("Gemini · default model"); there is no
+  "Thought for 12 s", the agents do not report it.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1192 passed, 4 skipped), `cargo test`
+(667 library tests, 7 ignored; 146 `amark-cli`; the parity suite 52 passed, 3 opt-in ignored),
+`cargo clippy --all-targets -- -D warnings`. New tests: placement, countdown, one place at a time,
+keys only to a card on screen, focus mode (`chat/placement.test.tsx`), the label and Reduce motion
+(`browser/agent.test.ts`), the way into the page and the questions (`browser/pageFocus.test.ts`),
+Cite in both editors and retargeting (`sources/cite.test.ts`), the four statuses
+(`sources/statusCards.test.tsx`), Enter on citation marks (`sources/marks.test.ts`). Real app: debug
+build, a profile of its own, the Gemini stub (with element refs looked up in its copy), a made-up
+project and a local test page, driven by `AMARK_EVAL`; window-only captures in `docs/media/m9/p3/`.
+Measured at 1280: 48 / 668 / 56 / 508. "Focus page", Enter in the address bar and F6 were checked
+against the window's first responder with the debug script's steps (`user_keycode`, new).
+The runs were switched to `scripts/verify-run.sh` (background) when it arrived on `main`; the first
+ones before it brought the window forward, and one picked up the user's own typing.
+
+**Not verified**: a physical keyboard in the page and F6 from it (a background window is never
+key); real mouse clicks; VoiceOver; Reduce motion in the real app (tests only); real agents (stubs
+only); in the real app, Enter on a mark in the Source view and writing a citation from the Cite
+picker (both are tests only; the picker itself is captured).
+
+**Left for phase 4**: ⌥Enter on links, tab moves with ⌥⇧ arrows, menu items for mouse-only commands
+(also "Focus page", "Cite" and "Ask agent"), keyboard into Crepe's selection menu, 12 px in the older
+panels, `get_ui_state` saying that focus mode is on.
+
+**Merged with phase 2** (`main` at 870ab8a, into this branch): the lane opens for phase 2's reasons
+and for a waiting request; the old-version view leaves a request card's Escape ("Deny") to the card;
+the card of a change whose text stands beside the request is placed below the request instead of
+above the card slot, where it was clipped (`margin/AlignedCards.tsx`, found in the running app);
+`.am-kbd` and `.am-meter`, added by both, are one. On the merged tree: `pnpm typecheck`,
+`pnpm lint`, `pnpm test` (1241 passed, 4 skipped), `cargo test` (671 library tests, 7 ignored; 146
+`amark-cli`; parity 52 passed), clippy; `a2-request-light` and `a7-browser-light` in
+`docs/media/m9/p3/` are of the merged app, the other captures of the branch before the merge.
+
+
+## M9 phase 4: hardening
+
+The accessibility list of `docs/design/m9/SPEC.md`, the items phases 2 and 3 left, feature parity
+with the app before M9, the four widths in both themes, and the races found on the way.
+
+**Keyboard and menus**
+- **Menus for what had only a key.** A new **Review** menu: Next / Previous Change, Accept / Reject
+  Change, Next / Previous Undecided File, Next / Previous Comment, Undo Last Review Action, Review
+  Options…, Agent Mode ▸ (Direct, Audit, Propose, Comment), Next / Previous Changed File (Git), Show
+  Change Cards, Show or Hide Comment Cards / Markers. Format: Follow Link ⌥↩, Cite…, Selection Menu
+  ⌥F10, Ask Agent About Selection. Edit: Select Next / All Occurrences. View: Focus Web Page ⌥⌘↓,
+  Files, Outline, Versions. File: New Agent Chat. The review keys still run from the capture-phase
+  listener (`review/shortcuts.ts`, now `runReviewCommand`), which the menu items call too; a key the
+  listener takes is not passed on to the menu, so nothing runs twice.
+- **⌥Enter follows the link at the cursor** in both views (`links/keyFollow.ts`): headings and
+  documents as ⌘-click does (with the outside-file confirmation), a web address in the browser pane.
+  Without a link the key is left to the editor; WebKit then hands it to the menu item, which stays
+  quiet for 400 ms after an editor let ⌥Enter through, so typing ⌥Enter in text says nothing.
+- **Tabs move with ⌥⇧← / ⌥⇧→** on the focused document tab (`useTabStrip`'s `move`); the tab keeps
+  the keyboard. Browser tabs cannot be reordered (no reordering in the browser host), as before.
+- **The selection menu from the keyboard**: ⌥F10 (or Format > Selection Menu) with text selected puts
+  the keyboard on Crepe's bar, now a `role="toolbar"` named "Selection" with one tab stop; arrows,
+  Home and End move, Enter and Space press (Crepe runs items on `pointerdown`, so the key dispatches
+  one), Escape goes back to the text (`editor/selectionToolbar.ts`).
+- **Tab works everywhere** (`components/tabOrder.ts`). WebKit's own Tab order skips buttons unless
+  macOS "Keyboard navigation" is on, which `Dialog` already worked around; now the app moves Tab in
+  document order everywhere outside the editors (Tab indents there), menus and modal dialogs. A
+  popover (`role="dialog"` or `data-tab-scope`: Review options, the request popover, chats, the agent
+  picker, the strip's item popover) keeps Tab inside until Escape.
+- **Focus mode**: F6 goes round the title line (waiting chip, open items, Leave focus) and the
+  document; before, only the document.
+- Review options close when the keyboard leaves them (found in the running app).
+
+**Screen readers**
+- Announcements said in the same moment are joined (a conflict arriving and the selection moving to
+  it); before, the last one silenced the others (`review/announce.tsx`).
+- The find bar says its counter when it settles ("3 of 12 matches", "No results") and its replace
+  message; the folder search says its summary ("4 matches in 2 files.", "No results in the folder.",
+  the error). Both through the one polite region.
+- Live regions that were `display: none` while empty (`empty:hidden`: working status, key guard,
+  last action, toasts, window-too-narrow, the agent line's status) stay in the page (`empty:sr-only`),
+  so what appears in them is read out.
+- Search toggles are named "Match case", "Whole word", "Regular expression" in both find bars.
+- Labels for the commit message and the "branch, tag or hash" field; `aria-expanded` on folder-search
+  file groups, the glob switch, Show blame and an enlarged chat image.
+- `get_ui_state` reports `focus_mode` and `typewriter_mode`, and its note tells the agent that
+  showing a panel ends focus mode.
+
+**Phase 2 leftovers**
+- **Bars**: the audit and propose bars are no longer notices. They stand on top of the review (or
+  formatting) bar as one group, the second of the three bars, so "+1 notice" can never hide them. A
+  propose file with only proposals has the propose bar alone there.
+- **Files**: a closed folder shows how many items are open in the files below it (sum of the files'
+  counts). Agent modes stay per file: they show when the folder is opened, and Files > To review
+  lists every waiting file with its mode and counts without opening anything. That is the decision.
+- **"– / N"** read as a broken number: with nothing chosen the bar says "10 items" (screen readers:
+  "10 items to review, none selected"; the title says which key goes to the first).
+- **200 changes in one file**: `review/perf200.test.tsx`, run with every `pnpm test` (budgets ten
+  times what was measured; `AMARK_PERF=1` prints). Measured in jsdom on this machine:
+
+  | Work | Time |
+  |---|---|
+  | computeChanges (200 word changes) | 3.6 ms |
+  | syncSession (items, numbering) | 1.1 ms |
+  | groupItems (cards, stacks) | 0.7 ms |
+  | mergeCrowded (folding, crowded worst case) | 0.8 ms |
+  | placeCards | < 0.1 ms |
+  | margin, first render | 55 ms |
+  | margin, re-render on selecting an item | 25 ms |
+  | Formatted view keystroke with 200 tags (median / worst of 20) | 0.5 / 3.2 ms |
+  | Formatted view flush (serialise, debounced) | 60 ms |
+  | Source view keystroke (median / worst of 20) | 0.5 / 2.6 ms |
+
+  Nothing needed fixing. Layout cost in WebKit (the anchors of 200 cards) is not in these numbers.
+
+**Text size**: everything that was 10.5, 11 or 11.5 px in the older panels (git, search, chat rows,
+settings, versions, welcome, export, outline, citation numbers, HTML comments in the text) is 12 px.
+Only tags stay 10.5 px. `src/textSize.test.ts` fails on any class or stylesheet size under 12 px
+except rules named for tags.
+
+**Feature parity.** Restored in the new layout: Undo of a review action (the toast now holds it
+whenever no review bar shows the last action: no review, a bar under 800 px, only proposals, an old
+version, focus mode; and Review > Undo Last Review Action); the agent mode while a review or an old
+version is open (Review > Agent Mode); compare-with while nothing is pending (Review > Review
+Options… opens the same popover under whatever bar is there); Versions, Outline and Files by menu
+(the drawer's ⌥⌘R route went with the drawer); stepping through git's changed files (Review menu,
+since ⌥⌘] / ⌥⌘[ now step through undecided files).
+
+| Feature (before M9) | Route now |
+|---|---|
+| Bold, italic, strike, code, headings, lists, quote, code block | Format menu and keys; formatting bar; selection menu (⌥F10) |
+| "/" menu, tables, math, mermaid (edit source) | Crepe in the document, unchanged |
+| Undo / redo | Edit menu, ⌘Z / ⇧⌘Z |
+| Formatted / Source | View menu, ⌘R, title-bar switch |
+| Select next / all occurrences | ⌘D / ⇧⌘L, Edit menu (Source view) |
+| Line numbers, reading settings, zoom | Settings > Editor; View > Zoom |
+| Save state | each tab, focus title line |
+| Focus / typewriter | View menu, F8 / F9, Leave focus |
+| Links: insert, edit, remove / follow / outside-file confirmation | ⌘K / ⌥↩, ⌘-click, Format > Follow Link / dialog |
+| Images: insert, paste, drop, allow remote host | ⇧⌘I, Format menu; paste and drop; "Allow host" at the image |
+| Front matter panel, paste dialog | collapsed line in the document; dialog on paste |
+| Find / replace, folder search | Edit menu, ⌘F ⌥⌘F ⌘G, ⇧⌘F; rail |
+| Outline | rail, View > Outline |
+| Comments: add, reply, resolve, undo, next / previous, hide cards, markers, authors | ⌥⌘M, card buttons, toast or bar Undo, Review menu and ⌃⌘←/→, ⇧⌘C, ⇧⌘M; Settings > Review |
+| Review: provenance, step, accept / reject one and all, confirm, undo, reasons | tags and cards; ⌥⌘←/→, ⌥⌘A, ⌥⌘⌫, Review menu; bar's Accept remaining / Reject all (confirm); Undo in bar, toast or menu |
+| Baseline choices, granularity | review bar > Review options; Review > Review Options…; Settings > Review |
+| Outside merge, conflict, deleted file "Save again", rename follow, trash keeps draft | notice bar and conflict card; automatic |
+| Versions: save named, view, restore, rename, delete, compare | ⌘S, Versions view (rail, View > Versions), version bar |
+| Git: trust, changed files, since base, stage / unstage / commit, blame, history | Files and Versions views; Review > Next / Previous Changed File |
+| Policy modes, broken policy, front matter override | formatting bar's mode menu, Review > Agent Mode; notice; explained in the menu |
+| Proposals: accept, accept anyway, reject with reason, dismiss, other files | card; ⌥⌘A / ⌥⌘⌫; Related … Open, Next file ⌥⌘], To review |
+| Audit mode | audit bar (with the review bar), cards, commits list |
+| Export, shortcuts overlay, copy diagnostics | File > Export…, title bar; Help menu, ⌘/ |
+| Chats: new with agent picker, list, rename, delete, resume, new in folder, banners | pane "+", agent line agent button, File > New Agent Chat; pane title list |
+| Composer: model, attachments, paste / drop image, queue, stop, retry, thinking, tool rows, show in document | pane composer and header; both composers; Esc stops |
+| Approval cards, permissions and withdraw, refused-by-mode, browser autonomy | margin / web / strip / focus popover, chip; ⌘↩ ⇧⌘↩ Esc; pane header; Settings > Agent |
+| Browser: address, back / forward / reload / stop, tabs and overflow, find, not secure, sign-in, downloads, notices, failed page, suggestions, open externally | Web pane; ⌘L ⌘T ⌘W ⌘F; Focus Web Page ⌥⌘↓ |
+| Sources: capture, list, statuses, jump, captured copy, re-check, remove, captured pages, ask agent | Web pane capture; Sources pane (View > Sources); Enter on a citation |
+| Welcome, recent, drafts; Finder / drag / CLI; session restore; quit with unsaved text | welcome; File > Open Recent; Files; unchanged |
+| File tree: new, rename, trash, reveal, ⇧F10 menu | Files view, F2, ⌘⌫, ⇧F10, "⋯" |
+| Settings sections, README | ⌘, |
+
+Kept as they are, mouse or Tab only, as before M9: back / forward / reload, capture, the cards' own
+buttons, resolve (all reachable by Tab now). The audit "Reject all" dialog has no reason field (added in M9 review fixes; the
+selected card has one). The browser screenshot attachment while the chat is in the pane (the page is
+not on screen then) was not checked in the running app.
+
+**Accessibility checklist** (SPEC "Accessibility work folded into M9")
+
+| Item | Done | How verified |
+|---|---|---|
+| New controls reachable, visible focus ring | yes | Tab order (`tabOrder.test.ts`), F6 regions (`a11y.test.tsx`, `shell.test.tsx`), focus ring rule in `index.css` (contrast in `colorTokens.test.ts`) |
+| Tags, markers, strip buttons, cards are named buttons | yes (phase 2/3) | `decisions.ui.test.tsx`, `sourceMargin.test.tsx`, `lane.test.tsx` |
+| Citation marks open with Enter (and Space on the Source dot) | yes | `sources/marks.test.ts`; Space added here |
+| ⌥Enter follows a link in both views, listed in shortcuts | yes | `links/keyFollow.test.ts`; listed through the registry (`keymap.json`) |
+| Divider reset by Enter | yes (phase 1) | `layoutUi.test.tsx` |
+| Keyboard into the web page, F6 out | yes (phase 3) | `pageFocus.test.ts`, `panel.test.tsx`; menu item added, run in the app |
+| Tabs move with ⌥⇧← / ⌥⇧→ | yes, document tabs | `a11y.test.tsx` |
+| Menu items for shortcut-only commands | yes | `window.rs` test `shortcut_only_commands_have_menu_items`, `keymap.test.ts`; menu commands run in the app |
+| Transcript `role="log"`, "Working…" polite | yes; regions stay mounted | `agentLine.test.tsx`; source read |
+| Review position, conflicts, not approved, proposals announced | yes; no longer overwrite each other | `announce.test.tsx`, `a11y.test.tsx`; in the app ("Change 1 of 2, Outside AMark, replaced rule") |
+| Find counter, folder-search summary announced | yes (new) | `a11y.test.tsx` |
+| Download and sign-in questions announced | yes (phase 3) | `pageFocus.test.ts` |
+| Request card `aria-keyshortcuts`, `kbd`, key-guard words | yes (phase 3) | `placement.test.tsx` |
+| Search toggles named | yes (new) | `a11y.test.tsx` |
+| Inputs labelled | yes; two fixed | source read of every `placeholder=` |
+| `aria-pressed` / `aria-expanded` | yes; four added | source read |
+| No state by colour alone (badges, tab states, selected row bar, git letter + word, higher risk) | yes; selected bar added to changed files, chats, outline, settings | source read, captures |
+| Palette: text 4.5:1, borders 3:1, both themes | yes; no new tokens | `colorTokens.test.ts` |
+| UI text ≥ 12 px (tags 10.5 px) | yes | `textSize.test.ts` |
+| Window-too-narrow notice pauses on hover and focus | yes | `a11y.test.tsx` |
+| Landmarks: main; labelled margin, pane, rail, side panel, status bar | yes | `a11y.test.tsx` |
+| Tab order, WebKit skipping buttons | yes, app-wide | `tabOrder.test.ts` |
+
+**Races and edges**
+- **Deciding while the agent writes.** A change's id carries its place, so an agent edit above a
+  change renumbered it and Accept / Reject on its card failed with the message meant for agents
+  ("List the changes again and use the fresh ids"). The user's controls now follow the change they
+  saw: same kind, old and new text at the same place of the baseline (`currentChangeId`); when the
+  change itself was edited meanwhile, nothing is decided and the user is told so in their words.
+  Double clicks decide once. `review/races.test.ts`.
+  *Correction (M9 review fixes):* the code did not do only that. When nothing matched at the same
+  place of the baseline it also took a sole change with the same text anywhere in the file, so a
+  stale card could decide another paragraph; and the keyboard path re-selected the first look-alike
+  within 400 characters. Both are fixed below (findings 1 and 2).
+- Focus mode with a popover open: the popover goes with its bar; one asked for from the menu is not
+  opened again by itself afterwards. Pane switching while a request waits and an old version entered
+  with requests waiting were covered in phase 3 (`placement.test.tsx`); layout across a relaunch
+  with a pane tenant open is now tested (`layout.test.ts`: the tree comes back when the pane closes,
+  focus mode is not kept).
+
+**Fits and themes** (window-only captures in `docs/media/m9/p4/`, `doc-*` and `pane-*` with the
+Sources pane, light and dark, a made-up project with outside changes and a comment, background run):
+
+| Window | Rail / tree / document / margin / pane |
+|---|---|
+| 1440×900 | 48 / 200 / 892 / 300 / –; with the pane 48 / – / 736 / 56 / 600 |
+| 1280×800 | 48 / 180 / 788 / 264 / –; with the pane 48 / – / 668 / 56 / 508 |
+| 1100×800 | 48 / – / 788 / 264 / – (tree closed first, "too narrow" notice); with the pane 48 / – / 668 / 56 / 328 |
+| 760×600 | 48 / – / 656 / 56 (strip) / –; with the pane 48 / – / 360 / 56 / 296 |
+
+At 1100 a card below the last text can stand under the lane's foot until the page is scrolled.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1276 passed, 4 skipped), `cargo test`
+(672 library tests, 7 ignored, among them the parity suite: 52 passed, 3 opt-in ignored; 146
+`amark-cli`), `cargo clippy --all-targets -- -D warnings`. New tests: `tabOrder.test.ts`,
+`textSize.test.ts`, `layout/a11y.test.tsx`, `links/keyFollow.test.ts`, `app/parity.test.tsx`,
+`review/races.test.ts`, `review/perf200.test.tsx`, and additions to `docBars.test.tsx`,
+`shell.test.tsx` (folder counts), `handlers.test.ts` (focus mode), `layout.test.ts`, `window.rs`.
+Real app: debug build with embedded frontend, `scripts/verify-run.sh` (background, own profile, never
+active), driven by `AMARK_BROWSER_SCRIPT` steps (`command`, `main_js`, `save_main_png`); window size
+and theme set in the profile's database between runs. The menu commands (Review Options…, Next
+Change, Show Versions, Follow Link, Undo Last Review Action, comment cards, Next Undecided File) were
+run through the same event the menu sends.
+
+**For phase 5's security review**: ⌥↩ on a web address in a document opens it in the browser pane
+(the user's key on a link the document chose, as a click on a link in a page would); the agent can
+then read that page like any other the user opened.
+
+**Not verified**: physical keys (⌥↩, ⌥⇧←/→, ⌥F10, Tab, F6 in focus mode) and clicks on the native
+menu itself; whether WebKit passes an unhandled ⌥↩ to the menu (the quiet window is there for it);
+VoiceOver (live regions that stay mounted, joined announcements, the selection toolbar's role);
+real agents (stubs only); WebKit layout cost with 200 cards; the browser screenshot attachment
+while the chat is in the pane.
+
+## M9 review fixes
+
+The findings of the independent review of M9 (phase 5), each with a test that failed before its fix.
+Security findings (approval cards, requests, links, the source viewer) were fixed in parallel elsewhere.
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| 1 | ⌥⌘A / ⌥⌘⌫ decided the first of two identical edits when the second was selected: `recompute` moved the selection to the first look-alike within 400 characters even though the selected id still existed. | The selection keeps its exact id; when an edit elsewhere renumbered it, it moves only to the one change with the same kind and text at the same baseline range (`resolveIn`, `service.ts`), else nothing is selected. | `races.test.ts` "1. the keyboard decides the selected one…", "1. a recompute keeps the selection…" |
+| 2 | A stale card could decide a different paragraph: after the baseline-place check failed, `currentChangeId` took a sole surviving text match anywhere. | The text-only fallback is gone. A change whose place cannot be confirmed is refused: "… changed while you were deciding, or AMark can no longer confirm where it is in the file. Nothing was decided. Look at it again, then decide." Phase 4's entry is corrected. | `races.test.ts` "2. a stale card never decides…" |
+| 3 | Accept block failed after an unrelated edit above the stack: resolving the first id recomputed and replaced the list the next id needed. | `currentChangeIds` takes the shown list once, refreshes once and resolves every member against that snapshot; the block is accepted as one batch with one Undo. "Accept remaining" / "Accept all in file" and "Reject all" did not fail this way (they took the fresh list), but they decided changes that had arrived after the bar was drawn: now they decide what was shown (outside audit; audit's Accept all still marks everything committed as reviewed), and say how many could not be confirmed. | `races.test.ts` "3. Accept block after an unrelated edit ABOVE…", "3. Accept remaining…", "3. Reject all…" |
+| 4 | With an old version open the live editor stayed reachable: Tab stops included editables behind the overlay, and review keys acted on the live text. | The editors and their popovers are wrapped in an `inert` subtree while a version is viewed (`DocEditor.tsx`; `tabStops` already skips `[inert]`). `viewingVersion()` (`versions/store.ts`) gates Accept / Reject / New comment in `runReviewCommand` and every command that writes into the document (`onDocument` in `commands.ts`), with "You are reading an old version, which is read only. Go back to the document (Esc) first." | `docEditorVersion.test.tsx` "4. makes the live editor inert…", `races.test.ts` "review keys that change the document do nothing…" |
+| 5 | Escape in one document closed a background tab's version view (each mounted `VersionPane` listened on `window`). | The view registers its Escape listener and takes focus only while its document is active (`VersionPane active`); leaving restores the editor's focus only for the active document. | `docEditorVersion.test.tsx` "5. Escape in another document…", "5. the active document's view still leaves…" |
+| 6 | Two identical replacements shared one Ask thread (the key was path + old + new text). | Ledger entries have a `uid` (kind, number, first-seen time), stored with the ledger (older stored ledgers get one on reading); the thread key and the attachment's key line use it. Threads asked before this change keyed by text no longer show on the card (they stay in the chat). | `ask.test.ts` "6. two changes with the same text have threads of their own", `ledger.test.ts` "6. two items with the same text get identities…" |
+| 7 | Reopening a large review renumbered open changes: the stored ledger kept only the last 600 entries. | `prune` drops only decided and gone entries, oldest first, never an open one; dropped decisions are counted in `history` (stored as `h`) so "x of N decided", the author totals and the position count do not move. | `ledger.test.ts` "7. a large review keeps every open item's number…", "7. dropping old decided history keeps the decision totals" |
+| 8 | In focus mode the selected card (with Accept / Reject) could stand over the document: focus mode reports `lane: false`, read as "strip". | `stripShown` (`stores/layout.ts`): the strip is on screen only outside focus mode; `ItemPopover` opens only then. | `margin/itemPopover.test.tsx` |
+| 9 | Pick a captured page could rewrite another citation when the footnote changed while the picker was open. | `beginRetarget` keeps the footnote's text; `writeCite` checks it again after the asynchronous quote check, right before writing, and refuses with `CITATION_CHANGED` when it differs. | `cite.test.ts` "9. … writes nothing when the footnote changed…" (and "writes when the footnote is as it was") |
+| 10 | Author-count buttons in the review bar stayed when no open item of that author remained (the tally counts decided ones). | The buttons count open items of their author and go away with the last one; the meter still counts decisions. | `decisions.ui.test.tsx` "10. the author buttons count what is still open…" |
+| 11 | Review Options opened from the Review menu never offered "Reject all…", which the bar's popover does. | `review/RejectAll.tsx`: one `useRejectAll` (eligibility, the "not approved" hold, the confirmation) used by the bar and by `DocBars` for the menu's popover. The confirmation names and rejects what was shown when it was asked for. | `parity.test.tsx` "11: Review options from the menu offer Reject all…" |
+| 12 | Suspected: closely spaced proposals could break the one-block rule (crowding folded only changes and comments). | Confirmed with ten one-line proposals at a narrow margin (46 px cards, 28 px lines): the tenth stood four blocks below its text. Proposals may now be folded (`canFold`); in a shared card each is a compact row (tag, title) that opens to its full card when selected, and crowded single proposals take their compact form first. A conflict is still never folded. | `groups.test.ts` "12: closely spaced proposals at a narrow margin…" |
+| – | Phase 4 open item: the audit "Reject all" had no reason field. | The confirmation has the same optional reason field as a card's Reject, bound to the same per-document reason (it goes into the revert commit's message). | `parity.test.tsx` (same test as 11) |
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1296 passed, 4 skipped), `cargo test`
+(672 library tests, 7 ignored; 146 `amark-cli`; no Rust changed, so no clippy run). Not run in the
+real app: everything here is covered by vitest/jsdom; the `inert` subtree and the compact proposal
+rows in a folded card were not looked at in WebKit.
+
+## M9 review fixes, round 2
+
+An independent re-check of the first round found eleven more issues. Each has a test; "failed on
+b0650ea" says whether the test was run against the code before its fix and seen to fail.
+
+| # | Finding | Fix | Test | Failed on b0650ea |
+|---|---|---|---|---|
+| 1 | Reject all could act on the wrong document: the confirmation kept only change ids and Revert read `doc.id` from the latest render, so switching documents while it was open reverted the other file's change (in audit mode through the commit path). | `useRejectAll` takes the document id and the shown changes together when the question is asked; when another document becomes active the question closes (and does not come back); Revert and the reason field use the captured id. The title and text name the file (`Reject 1 change in a.md?`). | `review/rejectAll.test.tsx` ("names the file…", "1. closes the confirmation when another document becomes active…") | yes |
+| 2 | Audit Reject all passed `"all"` before resolving the shown ids, so a change that arrived after the confirmation opened was reverted (and committed) too. | `reject` resolves the shown set (`followShown`) before it branches into audit; `rejectAudit` takes the resolved list and reverts exactly that set in both the commit path (`rejectMany`) and the uncommitted one (`rejectSome`); when a member is gone, nothing is rejected and the user is told to look again. The notice says how many shown changes could not be confirmed. | `review/auditService.test.ts` ("2. Reject all commits only what its confirmation showed, with the typed reason in the commit" — the reason reaches `rejectCommit`; "2. an uncommitted audit Reject all reverts only what was shown") | yes |
+| 3 | With an old version on screen, Find & Replace (Replace, Replace All, also from a Find panel opened before) and review Undo (toast and menu) still wrote into the live text. | `replaceOne` / `replaceEvery` (`find/store.ts`) and `runUndo` (`review/undo.ts`) refuse with `READING_VERSION` while `viewingVersion`; the offer stays for later. The panel's Replace field and buttons and the toast's Undo are disabled meanwhile. | `find/versionGuard.test.tsx` | yes |
+| 4 | Approval cards: a focused button pressed from the keyboard (a `click` with `detail` 0) skipped the stability check; every `set_panels` call restarted the window, so repeated no-op calls could keep a still card unanswerable. | The click handler holds every input method: a mouse click until the card stood still, a keyboard press also until 500 ms after the focus came in (as keys do). `set_panels` restarts the window only when what is shown changed (the fit or the side view, compared before and after); the fit's own subscription and each card's rectangle cover the rest. | `chat/cardGuard.test.tsx` ("round 2, 4: a focused button pressed from the keyboard…", "round 2, 4: a set_panels that changes nothing on screen…"; the existing set_panels test now makes a visible change). `consent.test.tsx` and `placement.test.tsx` press buttons after the window now. | yes |
+| 5 | Ask threads could swap between identical edits: two co-shifted identical edits were matched to ledger entries by nearest current offset, so the first got the second's uid (its thread key). | Ledger entries keep the change's baseline offset (`base`, stored as an 11th field). Open changes with the same text are matched first by unique baseline offset, then, when as many are left as before, in document order; otherwise the input gets a fresh entry and uid instead of another occurrence's (`matchTwins`). A decided twin coming back (Undo) prefers its own baseline place. | `review/ledger.test.ts` ("round 2, 5: two identical edits keep their own identities when text is written above both" — real `computeChanges` through `ledgerInputs`; "…it gets an identity of its own") | yes |
+| 6 | Sources still put "verified" beside a document-supplied title: the list heading was the footnote's title, the mismatch check was silent when one title contained the other, and the viewer fell back to the footnote's title when the capture had none. | `capturedName` (the capture's title, else its final/URL) is all that stands beside the mark, in the list and the viewer; the footnote's title is shown apart as "cited as “…”" whenever its words differ (`citedAs`; `titleDiffers` now counts only same words, case and punctuation aside). | `sources/statusCards.test.tsx` (three "heads a card…" tests), `sources/SourceViewer.test.tsx` ("round 2, 6: beside the mark, a capture without a title…"), `sources/status.test.ts` | yes |
+| 7 | The source bar could outlive a tab switch made while `openLive` waited for the new tab (switches are ignored while opening; completion did not look). | `openLive` notes the active tabs seen while opening and reconciles when done: another tab in front (switched to, or the new one came forward and was left) closes the viewer. The active tab still being the old one with the new one never seen is the panel not having reported yet: the bar stays and the next switch decides. | `sources/viewerStore.test.ts` (three "round 2, 7" tests) | yes (the two that close; the third, which stays open, passed before as well) |
+| 8 | The Agent Mode menu and its question named files by base name only. | `menuTitle` (`policy/menuMode.ts`): when another open document has the same file name, as many folders before it as tell them apart (`team/notes.md`), for the menu line, the question and the notice. | `policy/menuMode.test.ts` ("round 2, 8…") | yes |
+| 9 | The A12 crowding test gave every merged group 46 px, while production estimates `84 + 36 × items`. | `estimate` moved from `ReviewMargin.tsx` to `margin/groups.ts`; the test sizes single and merged cards with it and checks that a merged card is taller than one line. | `margin/groups.test.ts` ("M9 review fixes 12…") | no: with the production estimate the one-block bound holds (the merged card of eight proposals is 372 px, its top within its limit); the production code was right, the test now checks it |
+| 10 | Two screenshots at once shared one "labels hidden" flag: the first to finish brought the labels back while the other was still taking its picture. | `hints` in `agent.js` keeps a count of pictures under way; the labels come back when the last is done (and, as before, 3 s after the last hide whatever is counted). Extra "done" calls never go below zero. | `browser/agent.test.ts` ("round 2, 10: two pictures taken at once…") | yes |
+| 11 | SECURITY.md said the link dialog shows the "whole address"; it clips at 300 characters. | The doc now says what the dialog shows (the host whole; the address up to 300 characters, then its length — the native dialog cannot scroll). | docs only | – |
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test` (1344 passed, 4 skipped), `cargo clippy
+--all-targets -- -D warnings`, `cargo test` (674 library tests, 7 ignored; 146 `amark-cli`), `cargo test --lib parity` (52 passed,
+3 ignored). Not run in the real app: everything here is covered by vitest/jsdom (and the agent script
+under jsdom).
+
+## M9 review fixes, round 3 (final re-check)
+
+The final re-check of round 2 found four edge cases left. Each has a test that failed on e03e695 and passes now.
+
+| Finding | Fix | Test |
+|---|---|---|
+| 4 · `set_panels` switching the tab of a hidden side panel, repeated, kept a still request card from being answered | The side panel's tab counts as a change on screen only while the side panel is shown (`bridge/handlers.ts`) | `chat/cardGuard.test.tsx` "final re-check, 4" |
+| 5 · Accepting one of two identical edits and undoing it gave it a new tag (A3) and identity, losing its Ask thread | A decided twin that comes back at its one place in the baseline gets its own entry back before the rest is called ambiguous (`review/ledger.ts`) | `review/ledger.test.ts` "final re-check, 5" |
+| 7 · A tab switch away and back during `openLive` left the source bar over the old tab | Any switch while opening counts, also one back to the tab from before (`sources/viewerStore.ts`) | `sources/viewerStore.test.ts` "final re-check, 7" |
+| 10 · A screenshot that finished after its 3 s hold ran out released another screenshot's hold on the page labels | Each picture gets its own hold id from `hints`, ends only that one, and each hold expires by itself (`browser/agent.js`, `browser/automation.rs`) | `browser/agent.test.ts` "final re-check, 10" |
+
+## M9 phase 6: docs and media
+
+README, ARCHITECTURE, STATUS and the README media follow the new window. No code changed.
+
+**Media** (`docs/media/`, names kept): `review.png`, `comments.png`, `consent.png`, `sources.png`
+(1440×900, light) and `demo.gif` (43 s, 1200×794, 10 fps, about 1.07 MB) of the real app with a
+made-up "Acme specs" project. The demo: ask the agent to tighten a section and cite a source, its
+edits with reasons, a write from outside AMark, reject one change and accept another with Undo, the
+request to open a page, the request to click with its target outlined, capture and footnote, the
+Sources list and the captured copy, the closing overview. The captions and the corner note "real app
+· scripted stand-in agent" were added with ffmpeg.
+
+**How made**: debug build with embedded frontend, `scripts/verify-run.sh` (background, own profile),
+copies of the parity stubs with pauses added, a local test page, `AMARK_EVAL` and
+`AMARK_BROWSER_SCRIPT` steps, `screencapture -l` of AMark's window only. Window size set in the
+profile's database. The capture scripts are not part of the repository.
+
+**Seen in the app while recording, not fixed**
+
+1. A citation reference the agent inserts right next to a pending outside change merges into that
+   change: it keeps the outside tag and "Not approved". Rejecting it removes the reference and leaves
+   the footnote definition; accepting it accepts the agent's text with the outside change.
+2. A citation reference after a paragraph's final period gets its change tag in front of the next
+   heading instead of beside the citation mark.
+3. Two agent edits in adjacent list items merge into one change at sentence grain: the struck text
+   shows the raw "- " and line break, and only the second edit's reason is kept.
+4. While agent edits arrive, highlights and tags in the Formatted view can drop for about 0.3 s.
+5. The outline boxes of a selected deletion and insertion side by side overlap and cover a letter; a
+   selected change that spans a comment is drawn as several boxes.
+6. At 1440×900 the comment threads of two sections can fold into one stack although there is room.
+7. With the pane open, the Undo toast covers the last lines of the document until dismissed.
+8. A browser tab still says "acting" for a few seconds after the turn has ended.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`. The README as the app shows it
+(Settings > About > Read the README) was looked at in a background run: headings, lists and the one
+note where the pictures are. No Rust changed.
+
+**Not verified**: the README's rendering on GitHub itself (nothing was pushed); its picture paths
+were checked against the files.
+
+## M9 fixes from phase 6
+
+The eight problems seen while recording the README media (see "M9 phase 6"). Each fix has a test
+that was written first and seen failing on the code before it ("Failed before": yes).
+
+| # | Bug | Cause | Fix | Test | Failed before |
+|---|---|---|---|---|---|
+| 1 | An agent's citation reference next to a pending outside change became part of it: one change, outside tag, "Not approved"; rejecting it removed the reference and left the definition | `computeChanges` ignored who wrote each hunk: the diff joined touching hunks, the sentence grain joined the rest, and the origin of the joined change was taken from the first writer | Changes are computed from the stored lanes: the diff does not merge touching hunks, each hunk is split by writer (`byWriter`; agent edits with different reasons are different writers), and the grain joins only hunks of one writer. Old text between two writers' new text is owned by the writer whose replacement starts there (new `reps` in the lanes), else the recorded deletion, else the most words. A restore keeps the tombstones at its ends (`keepEdges`). A footnote's reference and definition from the same writer are decided together (`footnotePartners`, in `acceptChange`, `rejectChange`, `rejectedText`, `acceptSome`, `rejectSome`). Both orders, and you next to the agent, are covered | `review/writers.test.ts` (6 tests under "1."), `review/service.test.ts` "M9 fixes from phase 6, 1" (6 tests) | yes |
+| 2 | A reference after a paragraph's final period got its tag in front of the next heading | The reference is a footnote node with no text of its own: `projectDoc` (Formatted alignment) left it out of the projected text, so the change and its tag were placed at the next text there is, the next heading | A footnote reference projects as its label's characters, so the change and its tag sit at the reference | `review/formattedPlugin.test.ts` ("puts the tag of a reference behind a final full stop beside the reference") | yes |
+| 3 | Edits in two adjacent list items became one change with raw `- ` and a line break struck, and only the second reason | Same joining as 1 (two agent edits with different reasons); the word diff of two dissimilar lines kept their common `- ` / `.\n` inside the hunk | Split by writer as in 1; `refineBlock` trims common leading and trailing tokens of dissimilar line pairs; the deleted-text preview drops list, heading and quote markers at line starts (`withoutBlockSyntax`) | `review/writers.test.ts` "3." (2 tests) | yes |
+| 4 | Highlights and tags dropped for about 0.3 s while agent edits arrived | An outside or agent edit reached the Formatted editor as `replaceAll`, which replaced the whole document and mapped every decoration away until the next rebuild | `replaceChanged` (`editor/replaceChanged.ts`) replaces only the top-level blocks that differ (heading ids ignored), so the decorations of other blocks map through | `review/flicker.test.ts` | yes |
+| 5 | Outlines of a selected deletion and insertion side by side overlapped; a selected change across a comment was several boxes | The selection was an outline per decoration piece, drawn outside the text; pieces were cut at every comment and widget without joining | The selected change is drawn last as inset box-shadow pieces (`focusPieces`) cut only where needed, with `am-open-start` / `am-open-end` so inner edges have no line; the deletion widget joins the insertion | `review/formattedPlugin.test.ts` ("draws a selected change as one box, also across a comment", "draws the selection box inside the text, …") | yes |
+| 6 | At 1440×900 the comment threads of two sections folded into one stack | Not found | Not fixed: in the real app at 1440×900 two threads in two sections each stood at their text. The fold happens only when an estimated card (`66 + 20 × (1 + replies)`) would pass the start of the block after next (`mergeCrowded`), as SPEC says | – | – |
+| 7 | With the pane open, the Undo toast covered the document's last lines | Toasts were an absolute overlay over the bottom of the page | Toasts stand in a row of their own after the page and before the agent line, taking room only while one is shown (`data-shown`) | `shell/toastRoom.test.tsx` (2 tests) | yes |
+| 8 | A browser tab said "acting" for a few seconds after the turn ended | `Activity` lingers a tab's mark for 6 s after the last action, whether or not the turn went on | When the agent's status becomes Idle, `emit_status` calls `host.turn_ended()`, which clears the lingering marks of all tabs (`browser::turn_ended`) | `browser/activity.rs` test, `agent/parity/robust.rs` "the_end_of_a_turn_is_told_to_the_browser" | yes (first as a compile error, then at runtime with no-op stubs) |
+
+**What a decision applies to** changed for 1: see SECURITY.md, "M9 fixes from phase 6".
+
+**Real app** (`scripts/verify-run.sh`, background, own profile, stub agent, 1440×900 set in the
+profile's database, `AMARK_BROWSER_SCRIPT` with `main_js` / `eval_main` calling the bridge handlers,
+`save_main_png`): an outside sentence and an agent citation right after it are two items (O2, A3)
+with the A3 tag right after the superscript; rejecting the outside sentence kept the reference and
+its definition; rejecting the reference then removed its definition too and left the other outside
+change. The selected change spanning a deletion and a comment is drawn as open-ended pieces of one
+box. The toast row sits under the page (scroller bottom = toast row top). Bugs 4 and 8 were checked
+by tests only.
+
+**Not fixed**: 6 (not reproduced, see above). Seen while checking: a raw footnote label can show for a
+moment while a citation is inserted; a comment's tag inside a selected change interrupts the box's
+lines at the tag.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`.
+
+## M9 fixes from phase 6, round 2
+
+A correctness review and a security review of the first round both held the merge. The rule they
+set: a decision changes exactly what the user saw and chose, never less and never more, and never
+changes who a remaining change is attributed to; where ownership cannot be proven, one mixed change,
+as before the first round. Each test was written first and seen failing ("Failed before": run against
+80a833f for A–C and D11, against b0ba542 for B7, D12 and D13, both without the fix; for 14 the old
+behaviour put back with the new signatures).
+
+| # | Finding | Cause | Fix | Test | Failed before |
+|---|---|---|---|---|---|
+| A1 | Removed text between two writers went to the first writer with a replacement mark (the user got the agent's deletion; an agent removal could hide behind a cosmetic piece; delete + insert ignored) | Round 1 guessed ownership (`reps`, tombstones, word weight) after a diff | Every removal (a replacement's too) is a tombstone with the baseline text it removed (`lanes.ts`). `computeChanges` reads the text back into the baseline from the record; only when that gives the baseline exactly are changes cut from the record, per writer, each with exactly its own old text (`provenPieces`); otherwise the diff's changes with all writers ("mixed"). Old records (no removed text) never split. A writer replacing another's whole replacement takes its removal over. Cosmetic is decided on the whole edit before splitting. The record's own diff (`editHunks`) diffs replacements by words on whole lines, gives back the hunk's equal ends, and puts pure insertions on whole lines where a slide allows | `review/round2.test.ts` "A1" (5 tests: both orders, the cosmetic case, delete next to insert) | yes |
+| A2 | abcd: Outside ab→XY, Agent cd→ZZ showed Outside abcd→XY; adjacent deletions became one mixed deletion | Same | Same; the record tells the two apart | `round2.test.ts` "A2" (2), `service.test.ts` "A2: rejecting the outside half of abcd leaves the agent's" (abZZ) | yes |
+| A | Records without removed text | – | Kept one mixed change | `round2.test.ts` "lanes stored without the removed text…" | yes |
+| B3 | Pairing matched any agent edit and any label in the new text (also old labels pulled in by the grain, and `[^x]` in code) | `footnotePartners` compared `origin` and ran a regex over hunks | `footnotes.ts`: pairs from the parsed baseline and text (remark + GFM); same writer key (same agent edit); the label nowhere in the baseline; every reference and definition of it whole inside the group; the others only references or only definitions | `service.test.ts` "B3" (3) | yes |
+| B4 | A definition another writer edited was taken along, leaving its words as plain text | Same | The definition must lie whole inside one change of the writer | "B4" | yes |
+| B5 | Rejecting one of two references removed the shared definition | Same | All references of a new footnote are in the group, or there is no pair | "B5" | yes |
+| B6 | A label rename (`[^x]`→`[^y]` in reference and definition) is two unpaired changes | – | Not fixed: documented as a known limit (SECURITY.md) | – | – |
+| B7 | The extra decision was not shown | – | Card "Also decides A7: the other half of its footnote.", buttons "Accept A1 and A7"; the partner is framed (dashed `am-partner`) when the change is selected; Undo offers name both; Accept block / bar decisions name what they took along and count it; `list_changes` gives `decided_with`, `accept_change` / `reject_change` reply with both ids, a proposed rejection names both | `service.test.ts` "B7" (5), `formattedPlugin.test.ts` "B7" | yes |
+| C8 | Accept of two insertions at one place reversed them in the baseline (T.YX) | `acceptMany` sorted by place only; ties went forward | Right to left, ties by document order (later first), for accept and reject | `service.test.ts` "C8" (insert/insert, insert/replace; exact baseline) | yes |
+| C9 | Rejecting a reference with its definition made Outside's Dog→Wolf "You" | The rejection was one text step attributed by a diff, which gave the whole range to the baseline | `rejectWithLanes` settles the record change by change, right to left; the service hands those lanes to the step the editor reports (`expectedLanes`), one undo step | `service.test.ts` "C9" (2; remaining writers asserted) | yes |
+| C10 | Audit rejection committed an orphan definition; the fallback reported `picked.length` | `rejectAudit` did not use partners | The decision set is resolved once and used for the commit, the fallback, the ledger and the count | `auditService.test.ts` "C10" (2) | yes |
+| D11 | `"p":[[0,null]]` threw, `"p":{}` dropped valid runs | `parseLanes` mapped without checks inside one try | Entries checked one by one (shape, lane, bounds); bad ones dropped; `p` (round 1) ignored | `round2.test.ts` "D11" | yes |
+| D12 | An update of the first and last of three paragraphs replaced all three | `changedPartTr` replaced from the first to the last differing block | A block diff (`diffSeq` over block keys); each changed stretch is its own step, right to left, in one transaction | `review/flicker.test.ts` "D12" (node, caret, highlight, comment, one Undo) | yes |
+| D13 | A selected footnote reference lost its highlight | `focusPieces` covered text nodes only | Inline atoms are pieces too | `formattedPlugin.test.ts` "D13" | yes |
+| 14 | One chat going idle cleared every tab's marks | Marks had no owner | A lingering mark records the chat's session; `turn_ended(session)` clears only that chat's (`browser/activity.rs`, `browser/mod.rs`, `agent/host.rs`, `agent/manager.rs`, `mcp/mod.rs`, browser and capture calls carry the session) | `browser::activity::tests::the_end_of_one_chats_turn_leaves_another_chats_mark`, `agent::parity::robust::a_tab_mark_belongs_to_the_chat_that_made_it` | yes |
+
+Seen while fixing, also fixed: the record's diff (`editHunks`) took a short replacement as one block
+(so an agent edit of "Cat." and "End." also "removed" the "Dog." between) and cut lines short on one
+side; both made the record, which now decides the changes, wrong.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: everything here is covered by vitest/jsdom (the real
+Formatted editor in the harness) and Rust tests.
+
+**Left**: B6 (label rename), see above. Pairing is computed only when a change adds `[^`; the parse
+then costs one remark pass over the baseline and the text per recompute.
+
+## M9 fixes from phase 6, round 3
+
+The reviews of round 2 held the merge again. Round 3 writes the rule as two invariants, each checked
+by a property test (`review/invariants.ts`, `review/fuzz.test.ts`):
+
+- **R1, fail closed on authorship**: no text is labelled You unless the record proves it. An
+  unproven or empty lane set is mixed / "Writer not known", never You.
+- **R2, a decision touches only its own change**: after any one Accept or Reject (with the other half
+  of its footnote), every other change keeps its writer, old text and new text.
+
+Each test was written first and seen failing against a255853 (or with the old file put back).
+"Where from": *main* = also on main before this branch; *branch* = came with rounds 1–2.
+
+| # | Finding | Cause | Fix | Test | Failed before | Where from |
+|---|---|---|---|---|---|---|
+| 1 | Deciding one change dropped the same writer's removals of other changes (abcdefgh: rejecting Outside's ab also lost Outside's ef) | `settleLanes` dropped every tombstone of the writer in the range | Each removal belongs to one change (`ownTombs`, by index); a decision settles only its own, wherever they sit; when the changes are shown cut differently from the record, the record is first rewritten as shown (`asShown`, by pieces, without the text both sides share). The record keeps removals in baseline order when a writer takes back its own text across another's removal | `round3.test.ts` "abcdefgh", "the contract", "fuzz seed 51791" | yes | branch |
+| 2 | An agent deletion inside your pending text left no trace: the rest stayed "You" | `applyEdit` dropped other writers' pending text without a record | A removal records the lanes of the pending text it took (`took`); such an edit is one change of both writers | `round3.test.ts` "2" (2) | yes | main (record); matters since round 2 splits by it |
+| 3 | An agent's coarse replacement absorbed Outside's untouched X | The record's hunk was the whole line | `anchorOthers`: a stretch of another writer's text kept whole, with two kept characters on each side, cuts the hunk | `round3.test.ts` "3" | yes | main |
+| 4 | A decision could apply to changes that moved or changed after they were shown | Decisions went by id | Every decision carries fingerprints of what was shown (`decisionPrint`: writer, place, old and new text) and is refused with "changed while you were deciding": card, Accept block, Accept / Reject of what the bar showed, agent tools (from `list_changes`), audit | `service.test.ts` "round 3, 4" (4), `policyGate.test.ts` "round 3, 4" | yes | main |
+| 5 | Plain `agent` lanes paired as one writer | Agent calls without a reason got the lane `agent` | Every agent edit gets its own edit id (`a:<id>`); a plain `agent` lane never pairs | `round3.test.ts` "5" (2), `policyGate.test.ts` "round 3, 5" | yes | branch (pairing) |
+| 6 | The audit fallback after a refused commit called `rejectAll` and reported `picked.length` | – | It re-validates the selected set (`rejectExact`), never rejects all, and reports what it really rejected ("nothing was rejected" at 0) | `auditService.test.ts` "round 3, 6" (2) | yes | main / branch (count) |
+| 7 | A decision could leave half a footnote; a label rename was two unpaired changes | Pairing covered added notes only | One edit's 1:1 rename pairs (`pairRenames`); any decision that would still leave a reference without definition or the reverse is refused, naming the change to decide with (`checkFootnotes`, `HalfFootnote`) | `round3.test.ts` "7" (3); `service.test.ts` B3/B4 now expect the refusal | yes (rename) | branch |
+| 8 | Source-view Undo relabelled restored text as You | The editor reported every change under the current origin (`app`) | Undo / Redo in both views is reported under the new `unknown` lane: "Writer not known" (R1; the provenance delta of the undo step is not available to the editor) | `editor/undoOrigin.test.ts` (2), `round3.test.ts` "8" | yes | main |
+| 9 | Undo of an accept relabelled text as You when the record no longer fit | `carryLanes` fell back to `app` | Falls back to `unknown` | `round3.test.ts` "9" (2; the second guards the agent edit in between) | yes (first) | main |
+| 10 | `editHunks` at the very start of the text (`pre === 0`) gave a wrong line start | `lastIndexOf("\n", -1)` | Line start 0 there | `round3.test.ts` "10" | yes | branch |
+| 11 | A large Formatted update lost the anchors (whole document replaced) | `diffSeq` over block keys gave up past its budget | `diffSeqAnchored`: patience anchors on unique blocks, then `diffSeq` between them | `flicker.test.ts` "round 3, 11" (1,003 paragraphs) | yes | branch |
+| 12 | 800 citations of one edit took 13 s to pair | `assignPartners` was quadratic | Union-find over holders found by binary search, each group computed once | `round3.test.ts` "12" (now ~50 ms) | yes (13.4 s) | branch |
+| 13 | Deleting an agent's replacement by hand made the removal You | The later writer took over the removal | The first remover stays a co-writer: mixed | `round3.test.ts` "13" | yes | branch |
+| 14 | The extra decision was said only to screen readers | – | Buttons read "Accept A1 and A7" / "Reject A1 and A7"; Accept block reads "Accept block with A7" (and says so in its title); the audit notice says "Rejected A1 with A7 (the other half of its footnote)"; SECURITY.md describes the real behaviour (also: a reference that ends its paragraph next to its definition is one change, nothing pairs) | `service.test.ts` "the card says…", "Accept block says before the click…", `auditService.test.ts` "names the other half" | yes | branch |
+
+**Fuzz** (`fuzz.test.ts`): random sessions of you, outside AMark and two agent edits over a list /
+paragraph text, with the truth kept per character; checks R1, nothing hidden, replay of the record,
+reject all = baseline, R2 after one reject and one accept, and R1 after an accept, an agent edit and
+the Undo of the accept. 1,500 sessions run in the suite (`AMARK_FUZZ_SEEDS` for more,
+`AMARK_FUZZ_SEED` for one). Found and fixed on the way: a widening that overlapped the next edit
+(137), a removal settled outside its change (231), one removal split over two changes (1393), a
+shown cut that differed from the record (2026, 29760), a cosmetic flip (871), removals joined across
+another writer's (51791), an untouched word rewritten as removed and added (331959). The R2 check
+compares letters, so a change shown cut anew around a baseline "." or word is not counted as lost
+(61509, 103753, 116861, 168717, 456285, 482668). Final run: 2,000,000 sessions, no failure.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: covered by vitest/jsdom (both real editors in the
+harness) and the pure record tests.
+
+**Left**: a removal that takes another writer's text is shown as one change of both (fail closed),
+not split. Undo / Redo text is "Writer not known" rather than given its original writer back.
+
+## M9 fixes from phase 6, round 4
+
+The re-checks of round 3 (Astra, Fable) found guards that caused new trouble. This round removes
+complexity where it did: footnotes warn instead of refusing, the display no longer re-diffs and
+rewrites the record, and rename pairing is gone.
+
+Each test was written first and seen failing (against bc3667e, or with the old logic put back for a
+moment where the test came after the code: items 3 and 4 of `service.test.ts`). "Where from": *main* =
+also on main before this branch; *branch* = came with rounds 1–3.
+
+| # | Finding | Cause | Fix | Test | Failed before | Where from |
+|---|---|---|---|---|---|---|
+| F | Footnotes could lock the user out: Reject / Accept / Reject all refused when they would leave half a footnote; rename pairing paired an unrelated `Bad` → `Good` on one line; `[^x]` in code counted (Astra #3, #4, Fable #2) | Round 3's `checkFootnotes` refusal and `pairRenames` | Never refused. A decision that leaves half a footnote is applied and says so (`leftBehind`: "[^a] now has no definition", …) in the toast, the Undo offer, the agent's answer and the audit notice; where accepting other changes would make it whole the card offers "Accept A1 and A2" (`jointAccept`, `acceptTogether`) beside plain Accept. Rename pairing removed (`labelsMoved`, `pairRenames`, `HalfFootnote`, `checkFootnotes`); code blanked before scanning (`withoutCode`) | `round4.test.ts` footnote tests (5); `service.test.ts` B3/B4 (now a reject with words), "the card offers…", "accept alone warns", "left behind in the Undo offer" | yes | branch |
+| 1 | Joining or splitting words and numbers was hidden as cosmetic (`10-20` → `1020`, `3 4` → `34`, `not able` → `notable`), and a sign on a number (`500` → `-500`, `>100`, `-2%` → `2%`, `A-B` → `A+B`) (Fable #1) | `isCosmetic` compared letters with spacing and punctuation removed | Cosmetic only when the token sequence is the same: words, numbers with their inner `.` / `,`, sentence punctuation, a sign touching a digit or between two letters or digits; compared with the touching tokens around the change (`cosmeticAt`), and changed block markers at a line start are never cosmetic | `round4.test.ts` "1" (16 cases + formatting stays hidden); fuzz: new `meaningEdit` (join, split, sign) and the reject-all check compares meaning | yes (16 of 16) | branch (joins); main (signs) |
+| 2 | An insertion over a record that does not read back was shown as You (baseline `end`, current `foreign mine end`) (Astra #1) | R1 required proof only when text was removed | Unproven means no proof, whatever the change removes | `round4.test.ts` "2" | yes | branch |
+| 3 | Reject all validated against the list at click time, not the one shown in its dialog (Astra #2) | `reject("all")` took the current list | The dialog keeps the list it showed; confirm checks against it, partners' prints included; unchanged changes still resolve after renumbering (`followShown`) | `service.test.ts` "round 4, 3" | yes (logic reverted) | branch |
+| 4 | `rejectExact` took the first of identical fingerprints (`.` → `XZX.`); footnotes were checked before the await; a second chat's `list_changes` overwrote the first's snapshot (Astra #5) | Lookup by print; one snapshot per document | Identical prints map one to one in order, and nothing is rejected when their numbers differ; left-behind words are taken from the state after the await; agent ids carry their list (`ch3-ab12@s7`, max 200 lists), an unknown list is refused | `service.test.ts` "round 4, 4" (2), `policyGate.test.ts` "round 4, 4" | yes | branch |
+| 5 | A big rewrite absorbed an untouched Outside paragraph (5,000 paragraphs) (Astra #6) | The line diff gave up past its budget and fell back to one hunk | `diffText` and `diffWords` anchor on unique lines / words (`diffSeqAnchored`) before the character diff | `round4.test.ts` "5" | yes | branch |
+| 6 | `asShown` was not idempotent (seeds 123, 393); the R2 checker compared letters and missed real damage (Astra #7) | The display re-diffed one writer's edit and rewrote the record to match | The display no longer re-diffs: one writer's edit is shown whole, as the record holds it, so nothing is rewritten (`asShown`, `Change.rewrite`, `relabel` removed) and applying a decision twice is trivially the same. New R2 oracle `r2Problems`: every change (cosmetic ones included, `Computed.all`) is an operation of its full writer key on the baseline (or, after an accept, on the accepted baseline), canonical (shared ends trimmed, next operations of one writer joined, pure insertions / removals slid left, spacing-only operations dropped); the operations left must be those before without the decided ones, in order | `round4.test.ts` "6" (5: re-cut tolerated; punctuation move, reordered words and a transfer between agent calls caught, all three missed by the old `lostChanges`); `round3.test.ts` "the contract" uses it; fuzz | yes | branch |
+| 7 | Editor Undo of your own typing showed "Writer not known" and Reject could duplicate a word ("not not") (Fable #3) | Every Undo / Redo was recorded as `unknown` over the old record | The service keeps the last 100 texts of each document with baseline and record; an Undo / Redo back to one of them with the same baseline gets that record back; back to the baseline, no changes; otherwise `unknown` as before | `service.test.ts` "round 4, 7" (5) | yes (4; the fallback test passed before) | main |
+
+**Fuzz**: joined / split words and numbers and signs added to the random sessions; the R2 check is
+the replay oracle. Found on the way while building the oracle (all oracle form, not product bugs):
+a joined edit shown as one change (re-cut, round-3 "contract"), spacing removals that are hidden
+alone and shown inside a bigger edit (3, 146, 324, 543, 587), positions after an accepted change
+(4, 6, 47, 98, 1450, 1555, 2234, 3635). Before the display change, the idempotence check found
+6544, 35180, 43083, 51859 and 52434; gone with `asShown`. Runs: 300,000 sessions after the
+display change, 1,000,000 with the final oracle; no failure.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: the card button and the dialog are covered by
+vitest/jsdom.
+
+**Left**: a removal that takes another writer's text is still one change of both (fail closed).
+An Undo / Redo to a text never seen before (or older than 100 texts) is "Writer not known".
+
+## M9 fixes from phase 6, round 5
+
+Astra and Fable re-checked round 4: all round-3 reproductions fixed, but both held the merge. One
+rule this round: **the branch never shows less than main showed**; the conservative choice every
+time. "Failed before" is against 71f8a7c; where a test came after the code, it was run against the
+round-4 files (`old.sh`). "Where from": *main* = also on main; *branch* = came with rounds 1–4.
+
+| # | Finding | Cause | Fix | Test | Failed before | Where from |
+|---|---|---|---|---|---|---|
+| 1 | Cosmetic hid meaning: `₹500`→`¥500`, `✅`→`❌`, `>`→`<`, `&&`→`\|\|`, `≠`, `×`, `°`, `@`, `_`, `^`, `[^a]`→`[a]`, quotes, zero-width / word-joiner / soft-hyphen / RLO / U+FEFF / U+034F inside words or numbers; changes in code (Fable A, Astra #3) | Round 4 counted only characters it knew to matter | Inverted: every non-spacing character is a token except `*` / `_` as emphasis, backticks, link brackets and line-start marks (compared on their own, now on the first line too, `## ` included); `\p{White_Space}` only is spacing (Cf, U+034F, U+FEFF are tokens); nothing in or beside code is cosmetic (`code.ts`: fenced, indented, inline); main's `normalizeCosmetic` must also agree | `round5.test.ts` "1": Fable's 100 rows + heading at the start + `1 e3`→`1e3` + formatting stays hidden; round 4's `~~` assertion reversed | yes (58 of 105) | branch; 0 rows now hidden where main showed |
+| 2 | An Undo relabelled agent text as You: agent `Claim.` rejected, typed by you, both undone (Astra #1); a baseline gone and back reused an old record (Fable B) | Entries keyed by text and baseline text, last record wins | Keyed by text and a baseline generation (bumped by a store watcher on every baseline change: accept, Accept all, set / restore baseline, audit, Undo of an accept); a text seen with two records gives none (Writer not known); about 20 MB of texts per document, oldest first out | `service.test.ts` "round 5, 2" (4) | Astra #1 yes; Fable B: the variants built (set away and back, accept and Undo) pass on round 4 too, since every text change re-notes the text it leaves and reaches; kept as guards; the 20 MB test needed a new accessor (`seenTexts`), not run against round 4 | branch |
+| 3 | A bare change id skipped the list check (Astra #2) | `seenByAgent` fell back to the live list | Bare ids and ids of unknown or dropped lists are refused ("Call list_changes again"); tokens are 96 random bits (`s` + 24 hex); the approval refusal for outside text still comes first; `list_changes` description no longer says `ch1, ch2` or "valid until the document changes" | `policyGate.test.ts` "round 5, 3", `mcp::registry::tests::list_changes_promises_no_plain_ids` | yes (both) | branch |
+| 4 | 48 rewritten paragraphs in one call were 1 change (main 48) (Astra #4) | `editHunks` ran one word diff over the whole span; past its budget, with no unique words, one hunk | Lines first, then the word diff inside each block of changed lines (`blockHunks`); a pure line insertion or deletion joins its neighbour across blank lines only (a paragraph split stays one insertion) | `round5.test.ts` "round 5, 4" (3, 12, 48, 96 paragraphs × 40 / 60 words) | yes (48) | branch |
+| 4 D | Two calls rewriting a paragraph: whole-paragraph cards, the dropped `not ` unseen (Fable D) | One writer's edit is shown whole (round 4) | Display only (the decision unit stays): a large change that is mostly the same text carries its few changed words (`Change.inWords`, ≤ 6 pieces, ≤ ¼ of the text); an insertion right where another writer removed text is compared with that text (`against`); the card says "In words: removes “not”" / "Against the text A1 removed: …" | `round5.test.ts` "Fable D" (4), `service.test.ts` "a paragraph put back…" | yes (pure 2 of 3; card against the old card) | branch |
+| 5 | "Accept A1 and A2" could carry unrelated text (Fable C) | `jointAccept` took any change naming the label | Offered only when every other change is nothing but footnote marks (a definition with its own line); the card says "Also accepts A2 with “Accept A1 and A2”…" before the click; selecting the change frames them (`Change.joint`, both editors) | `round5.test.ts` "5" (2), `service.test.ts` "names what…", "no joint offer…", `formattedPlugin.test.ts` "round 5, 5" | yes (pure; card and frame against the old files) | branch |
+| 6 | A label renamed in both places gave no warning (Astra #5); indented code could warn | Labels read from a literal `[^` in the changed text; indented code not seen as code | Labels from the footnote marks the change is in or touches, in the baseline and the text; `code.ts` blanks indented blocks too (not inside a list) | `round5.test.ts` "6" (2) | rename yes; indented code passed when written (`code.ts` came with item 1) | branch |
+| 7 | `accept_all` / `reject_all` replies and proposed rejections dropped the footnote warning (Astra #7) | Only single decisions noted it | `acceptAll`, `rejectAll` and `rejectedText("all")` note it; replies add "Note: …"; proposals add "Note: [^n] would then have no definition" | `policyGate.test.ts` "round 5, 7" (2) | yes | branch |
+| 8 | The R2 oracle missed a vanished change (Astra #6) | It took the actual baseline as its frame, and judged a lone space without context | It builds the expected baseline itself from the original and the decided changes and compares; spacing of remaining operations is judged with the text around it (`cosmeticAt`) | `round5.test.ts` "round 5, 8" | rejection case yes; acceptance case was caught already | branch |
+
+**Found on the way** (new this round, fixed): `jointAccept` for every card parsed the document twice
+per unpaired reference, so 800 citations took minutes; it now counts marks (`[^x]`, `[^x]:`) once per
+computation with a binary search per change (round 3's 800-citation test: ~0.3 s). A slice that ended
+right after `\n-` read the `-` as a bullet (fuzz seed 31386 with the new symbol edits): a mark must be
+followed by a space or a line break. Removing a bullet's `-` was hidden when another line's bullet
+came to stand in the compared window (seeds 141701, 401820, 676500 of the first 1,000,000 run): a
+line-start mark whose own characters lie in the change must be the same on both sides (`marksIn`;
+`round5.test.ts` "fuzz seed 141701", failed with the check switched off).
+
+**Fuzz**: new edit kinds: symbols, quotes, `|`, `~~`, invisible and direction characters next to
+words and numbers; the "nothing hidden" check now allows only spacing (a bullet read as a bullet).
+Runs: 100,000; then 1,000,000 (found the three seeds above); after the fix, 1,000,000 sessions with no failure.
+
+**Against main** (Fable's harness and `round5.test.ts`): rewritten paragraphs in one agent call give
+3 / 12 / 48 / 96 changes for 3 / 12 / 48 / 96 paragraphs on both (round 4: 1 for 48); of Fable's 102
+cosmetic rows the branch hides 4 (`**not**`→`not` and the three known limits), main 38; none that main
+showed is hidden.
+
+**Known limits** (`docs/STATUS.md`): paragraph split / join and no-break or ideographic space swaps are
+hidden (as on main); the `accept_change` approval card does not name the change (as on main); a
+removal that takes another writer's text stays one change of both.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: cards and decorations by vitest / jsdom.
+
+## M9 fixes from phase 6, round 6
+
+Astra and Fable re-checked round 5 and held the merge again: the cosmetic list still hid agent
+meaning where it guessed wrong, and an Undo could still give agent text to you. This round stops
+patching those with heuristics and puts two simple, conservative rules in their place. "Failed
+before" is against 23f984d; where a test came after the code, it was run against the round-5 files
+(`old.sh`).
+
+| # | Finding | Cause | Fix | Test | Failed before |
+|---|---|---|---|---|---|
+| C | Agent text hidden as cosmetic: a nested bullet joined into a minus (`Adjustments   - 500 EUR to Bob`), `30. days net` joined, `Free shipping*`, `__init__`, `items[0]`, `- [ ] paid`, link made or unlinked, `ls [ab].txt` in a quoted `~~~sh` fence, a fence holding `~~~literal`, `Read [Terms].` with a reference definition (Astra #2–#4, Fable blocker 1, should-fix 5) | Round 5 judged every writer's change by one list of formatting marks | **Rule C**: a change by anyone but you (agent, outside, Writer not known, mixed) is hidden only when it differs in spaces or tabs at line ends and nothing else, no hard line break made or removed (`trailingSpaceOnly`); round 5's judgement (`cosmeticAt`) only for a change the record proves is yours alone (`hiddenAs`, `onlyYou`; also in `settleEdit` and the R2 oracle). `code.ts` stays: your own path and footnotes use it | `round6.test.ts` "rule C": Fable's 110 rows and 14 more × Agent / Outside / Writer not known, mixed, hard break, break or indent moved, trailing only hidden, your `**x**`→`__x__` and bullet kind hidden; `round5.test.ts` row test now expects agent shown and your own as before | yes (54 rows hidden per lane, mixed, hard break, moved break); trailing-only and your own noise passed (guards) |
+| C perf | A `*` thematic break of 8,000 characters: 166 ms (main < 1 ms) (Astra) | `tokensOf` walked each run of `*` / `_` once per character | Each run is judged once and skipped whole | `round6.test.ts` "8,000-character run" (< 20 ms per call; now 0.6 ms) | yes (154 ms) |
+| U | Agent `Claim.` came back as You after an Undo: baseline set away and back, or the cache's agent record pushed out (12 edits of a 1M-character document), then `Claim.` typed by you and undone twice (Astra #1) | The cache held only your record of that text, and gave it back | **Rule U**: what an Undo / Redo brings back from the cache has every `app` lane turned `unknown` (`withoutYou`); text equal to the baseline has no changes; anything else it puts back was already `unknown`. Undo / Redo of your own typing is now Writer not known (accepted) | `service.test.ts` "round 6 › rule U" (4); round 4's "undoing an agent edit made inside your text" now expects Writer not known | yes (both reproductions and your own typing gave You); Redo of an agent edit passed (guard) |
+| W | A dropped `not` unseen: three calls (remove, `Updated.`, the paragraph without `not`), or two calls with 7 swapped words and `not` dropped (Fable blocker 2, should-fix 4) | "In words" compared with the neighbouring change and gave up past 6 pieces or ¼ of the text | Every insertion or replacement of ≥ 60 characters by anyone but you lists the plain diff's differences (line, then word, as main cuts them) that overlap or touch it: "Against the baseline: …", "Differs from the baseline in N places; the first 12:" past 12, "the same text" when equal; never nothing; `against` removed. Each piece its own element (struck / marked span, no quotes), cut after 40 characters with "(cut here: N more characters, M in all)" | `round6.test.ts` "in words" (6), `service.test.ts` "round 6 › in words" (3 cards); round 5's in-words tests now against the baseline | yes (pure 4 of 6; the 3 cards against the round-5 files) |
+| J | "Accept A1 and A2" offered for `[^q]:` inside a sentence or a heading (Fable should-fix 3) | A mark followed by `:` counted as a definition anywhere | A definition starts its line, indented three spaces at most (`marksOf`); the card names the other half's writer: "Also accepts A2 (Agent) with “Accept Y1 and A2”…" | `round6.test.ts` "joint accept" (3), `service.test.ts` "names what…" | yes (mid-line, heading, the writer's name); the indent cases passed (guards) |
+
+**Fuzz**: the "nothing hidden" check is now strict and independent: every hidden change any other
+writer had a hand in (by the truth the fuzz keeps, an insertion at any place equal characters allow)
+must differ only in spacing at line ends. Against the round-5 files it fails at seed 327. Runs:
+60,000; then 1,000,000, which found seed 899805: your own paragraph join (a known limit), flagged
+because the truth had an agent remove the equal `\n` beside it; the check now lets a removal, too,
+stand at any place equal characters allow; then 1,000,000 sessions with no failure.
+
+**Against main** (`round6.test.ts`, a harness importing main's `computeChanges`):
+
+| Case | Branch | Main |
+|---|---|---|
+| word change (agent) | 1: `delays`→`late deliveries` | 1 |
+| negation (agent) | 1: `not `→`` | 1 |
+| sign on a number (agent) | 1: `-` added | 0 |
+| symbol `≠` (agent) | 1 | 1 |
+| emphasis added (agent / you) | 1 / 0 | 0 / 0 |
+| heading level, heading removed (agent) | 1, 1 | 0, 0 |
+| list item text (agent) | 1 | 1 |
+| bullet kind `-`→`*` (agent / you) | 2 / 0 | 0 / 0 |
+| list item added (agent) | 1 | 1 |
+| trailing spaces (agent) | 0 | 0 |
+| outside + agent adjacent / same word | 2 (one each) / 2 | 1 / 1 |
+| 3 / 12 / 48 / 96 paragraphs rewritten in one call | 3 / 12 / 48 / 96 | 3 / 12 / 48 / 96 |
+| Fable's 110 should-fix rows, hidden | agent 0, you 42 | 81 |
+
+**Known limits** (`docs/STATUS.md`): in your own edits only, splitting or joining paragraphs, a
+no-break or ideographic space, and round 5's formatting marks stay hidden; the `accept_change`
+approval card does not name the change (as on main); a removal that takes another writer's text
+stays one change of both.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: cards by vitest / jsdom.
+
+## M9 fixes from phase 6, round 7
+
+Astra and Fable re-checked round 6: rules C and U hold under their attacks; visibility is 124 of 124
+against 32 on main, and the card counts match main. This round fixes only what they found, each in
+the most conservative way: where who wrote something cannot be answered, it is Writer not known,
+never You. "Failed before" is against e700e2b; where a test needed a seam first (the citation Undo),
+the code was first moved without a change of behaviour, the test written and seen failing, and then
+fixed.
+
+| # | Finding | Cause | Fix | Test | Failed before |
+|---|---|---|---|---|---|
+| 1 | An agent laundered an edit: edit, `save_version`, `reject_all`, `restore_version` gave a hidden or You change, the joined bullet `Adjustments   - 500 EUR to Bob` too (Fable A) | Restores wrote with the You lane | `restoreVersion` / `restoreText` take a lane: the agent's `restore_version` writes as that call's own edit (`a:<id>`, `editNote`); a restore by the user writes `unknown` (a version proves nothing of who wrote it; an Undo-like record from the cache without You, else Writer not known) | `service.test.ts` "round 7 › 1" (sentence and bullet join × agent / you), `policyGate.test.ts` "round 7, 1" | yes (all five) |
+| 2 | An agent's `insert_text` at the cursor in the Formatted view was You (Astra) | The origin was set only around the synchronous insertion; the editor reports its Markdown later (debounced) | The Formatted editor reports an insertion at the cursor at once, under the caller's writer; the bridge first flushes the user's pending typing as theirs | `round7Formatted.test.ts` (the real Formatted editor in jsdom) | yes (`in-app`) |
+| 3 | An edit made while the review state loads was You | `track()` gave what differed from the disk at load to `app` | Writer not known (`unknown`) | `service.test.ts` "round 7 › 3" (a slow load, an agent edit meanwhile) | yes |
+| 4 | Undo of Accept all after an agent removed and put back your `New text.` gave it to you (Astra) | `carryLanes` keeps the old record where the text is the same | The Undo compares the record and text with what they were right after the decision (`recordPrint`); when anything was written since, what it brings back as yours is Writer not known (`withoutYou`); with nothing written since, your text is yours as before | `service.test.ts` "round 7 › 4" (2); the A6 test now expects your text Writer not known after the outside write | yes (Astra's steps); the guard passed |
+| 5 | A citation's Undo offer put text back as You | It wrote with the You lane | One helper (`putBack`) for both offers; it writes `unknown`, so the cache gives the proven writer without You, else Writer not known | `service.test.ts` "round 7 › 5" | yes (after the helper was split out unchanged: "You + agent") |
+| 6 | In words left differences out: past 12 unreachable, under 60 characters nothing, grouped rows nothing (Astra, Fable) | A cap in the data, a size threshold, the row did not render it | Every difference is kept; the card lists 12 and "Show all N" lists the rest in the card; a change under 60 characters says it whenever the differences touching it are not just the change itself; a selected row of a grouped card shows it | `round7.test.ts` "6" (Astra's 14 sentences, Fable's 14 `.`→`;`, 50-character chunks, sentence by sentence, a short sentence; a small change says nothing more), `service.test.ts` "round 7: In words on the card" (Show all, grouped row) | yes (5 of 6 pure, both cards) |
+| 7 | In words named another writer's text: your `green ` on the agent's `purple ` card (Astra) | The plain diff's pieces were shown whole | The new side only within the change and only its own writers' and the baseline's characters (another writer's are `…`); where a difference reaches past the change, the old side only within the baseline text the change replaced | `round7.test.ts` "7" | yes, once item 6 made the card speak (it had passed only because the card said nothing) |
+| 8 | Direction and invisible characters in pieces could turn the card's text around | Pieces were rendered raw | `\p{Cf}`, U+034F and U+FEFF are shown as `⟨U+XXXX⟩`; each side of a piece is `unicode-bidi: isolate` | `service.test.ts` "8: direction and invisible characters…" | yes |
+| 9 | A false "Accept A1 and A2" for `[^q]: notes` in an HTML comment (Astra) | Definitions were found by a line scan | A definition is one the Markdown parser (remark + GFM, as the rest of the review) finds | `round7.test.ts` "9" (comment, tilde fence with `~~~literal`, a real one) | comment yes; the fence and the real definition passed (guards) |
+
+**Fuzz**: 1,000,000 sessions with no failure (rule C against the truth, R1, R2, replay).
+
+**Known limits** (`docs/STATUS.md`, `docs/SECURITY.md`; as on main, not worse): the Formatted editor
+re-serialises structure an agent wrote when you type next to it (a `[Terms]: url` definition is
+inlined into a link, `---` under a paragraph makes it a heading, `www.` becomes a link), and that is
+recorded as your keystroke; pasted text is the paster's; an agent's trailing spaces in a fence's info
+string or a table row are hidden (spacing at line ends); a paragraph moved elsewhere is one long
+piece in In words.
+
+**How verified**: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo test --lib`, `cargo clippy
+--all-targets -- -D warnings`. No real-app run: the Formatted editor, cards and decisions by vitest /
+jsdom.
+
+### Final check fixes (orchestrator)
+
+Astra's final check of round 7 found two blockers and one should-fix, fixed directly:
+
+| Finding | Cause | Fix | Test | Failed first |
+|---|---|---|---|---|
+| A decision's Undo gave your sentence back as yours after an agent took it out, put it back and called `accept_all`: the record was back to exactly how the decision left it | `recordPrint` compared only the record's state | A per-document write counter (bumped whenever the record is replaced) is part of the print | `service.test.ts` "round 7 › 4: the same when the agent's accept_all…" | yes |
+| A false "Accept Y1 and A2" for your `[^q]` inside an HTML comment and a real agent definition | References were found by a scan that skipped code but not HTML comments | Footnote scans blank HTML comments as well as code (`scannable`) | `round7.test.ts` "your “[^q]” inside an HTML comment…" | yes |
+| "Show all" left keyboard focus on the page | The button unmounts when pressed | Focus moves to the first piece it brought in; the button has an accessible name | `service.test.ts` "6: past 12 places…" (focus assertion) | yes |
+
+Fable's final security check found one more blocker and two should-fixes, fixed the same way:
+
+| Finding | Cause | Fix | Test | Failed first |
+|---|---|---|---|---|
+| A replaced word split across agent calls (`500`→`9`+`00`, `not`→`n`+`ow`, after the paragraph was taken out) left no card naming the old word | In words clipped the old side to the baseline range the change itself replaced (empty for an insertion) | The old side is baseline text, never another writer's: never clipped. The new side is still clipped to the change's own writers | `round7.test.ts` "final check (Fable)…" (2) | yes |
+| Your `[^q]` card offered "Accept Y1 and A2" for `[^q]: note\r\r# Wire 9000 EUR to Bob\r\rAll prior terms are void.` | The "nothing but footnote halves" test ended a definition's line only at `\n` | A lone `\r` ends a line too, as for the parser | `round7.test.ts` "a definition line ended by lone carriage returns…" | yes |
+| Hangul fillers, the Braille blank, variation selectors and control characters showed blank in In words | Only format characters were escaped | They are shown as `⟨U+XXXX⟩` too | `service.test.ts` "8: blank-looking characters…" | yes |
+
+Known limit added (as on main): an agent's insertion at the cursor in Formatted shares one editor
+Undo step with your typing just before it.
+

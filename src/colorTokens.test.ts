@@ -48,3 +48,98 @@ describe("colour tokens", () => {
     expect(found).toEqual([]);
   });
 });
+
+/** WCAG 2 contrast of the token pairs, light and dark (docs/design/m9/SPEC.md, "Colour"). */
+type Rgba = [number, number, number, number];
+
+function tokens(css: string, theme: "light" | "dark"): Record<string, string> {
+  const head = theme === "light" ? /:root,\s*\[data-theme="light"\] \{/ : /\n\[data-theme="dark"\] \{/;
+  const from = head.exec(css)!;
+  const body = css.slice(from.index + from[0].length, css.indexOf("\n}", from.index));
+  return Object.fromEntries([...body.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
+}
+
+function parse(value: string): Rgba {
+  const hex = /^#([0-9a-f]{6})$/i.exec(value);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16)).concat(1) as Rgba;
+  const fn = /^rgba?\(([^)]+)\)$/.exec(value);
+  if (!fn) throw new Error(`not a colour this test reads: ${value}`);
+  const [r, g, b, a = 1] = fn[1]!.split(",").map(Number);
+  return [r!, g!, b!, a];
+}
+
+const over = (top: Rgba, under: Rgba): Rgba => [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as Rgba;
+
+function luminance(c: Rgba): number {
+  const f = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+}
+
+export function ratio(a: Rgba, b: Rgba): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/** Surfaces text stands on. A "wash@surface" is the wash laid over that surface. */
+const SURFACES = ["app", "bg", "surface", "titlebar", "sidebar", "panel", "card", "selected", "hover@bg", "hover@app", "hover@surface", "code-block-bg", "code-bg@bg", "code-bg@app"];
+const TEXT = ["fg", "heading", "muted", "faint", "accent", "danger", "success", "warning", "rv-app-fg", "rv-agent-fg", "rv-incoming-fg", "rv-mixed-fg", "rv-del-fg"];
+/** Pairs that only meet in one place. */
+const PAIRS: Array<[string, string]> = [
+  ["accent-fg", "accent-solid"],
+  ["danger-fg", "danger-solid"],
+  ["wait-fg", "wait-bg"],
+  ["fg", "wait-bg"],
+  ["bg", "fg"],
+  ["fg", "ins-bg"],
+  ["rv-app-fg", "rv-app-bg"],
+  ["rv-agent-fg", "rv-agent-bg"],
+  ["rv-incoming-fg", "rv-incoming-bg"],
+  ["rv-mixed-fg", "rv-mixed-bg"],
+  ["rv-del-fg", "rv-del-bg@bg"],
+  ["rv-del-fg", "rv-del-bg@app"],
+  ["fg", "comment-wash@bg"],
+  ["fg", "comment-wash-focus@bg"],
+  ["fg", "comment-chip@bg"],
+  ["fg", "selection@bg"],
+  ["fg", "find@bg"],
+  ["fg", "find-current"],
+  ...["syn-mark", "syn-heading", "syn-link", "syn-code", "syn-quote-text", "syn-keyword", "syn-string", "syn-number", "syn-name", "syn-type"].flatMap(
+    (s): Array<[string, string]> => [
+      [s, "bg"],
+      [s, "code-block-bg"],
+    ],
+  ),
+];
+/** Boundaries and marks that must be told from what is behind them (WCAG 1.4.11). */
+const BOUNDARIES: Array<[string, string]> = [
+  ...["app", "bg", "surface", "card", "selected"].map((s): [string, string] => ["control-border", s]),
+  ...["app", "bg", "surface", "selected"].map((s): [string, string] => ["focus", s]),
+  ["wait-line", "wait-bg"],
+  ["wait-line", "titlebar"],
+  ["wait-line", "app"],
+  ["accent", "selected"],
+  ["rv-app", "rv-app-bg"],
+  ["rv-agent", "rv-agent-bg"],
+  ["rv-incoming", "rv-incoming-bg"],
+  ["rv-mixed", "rv-mixed-bg"],
+];
+
+describe.each(["light", "dark"] as const)("contrast of the %s tokens", (theme) => {
+  const t = tokens(readFileSync(join(SRC, "index.css"), "utf8"), theme);
+  const colour = (name: string, base = "bg"): Rgba => {
+    const [token, under] = name.split("@") as [string, string | undefined];
+    expect(t[token], `--${token}`).toBeDefined();
+    const c = parse(t[token]!);
+    return c[3] < 1 ? over(c, colour(under ?? base)) : c;
+  };
+  const failing = (pairs: Array<[string, string]>, need: number) =>
+    pairs.map(([a, b]) => ({ pair: `${a} on ${b}`, ratio: Math.round(ratio(colour(a, b), colour(b)) * 100) / 100 })).filter((x) => x.ratio < need);
+
+  it("keeps text at 4.5:1 on every surface", () => {
+    expect(failing([...TEXT.flatMap((f) => SURFACES.map((s): [string, string] => [f, s])), ...PAIRS], 4.5)).toEqual([]);
+  });
+
+  it("keeps control borders, focus rings and marks at 3:1", () => {
+    expect(failing(BOUNDARIES, 3)).toEqual([]);
+  });
+});

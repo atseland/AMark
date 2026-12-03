@@ -1,5 +1,6 @@
 /** Which agent the new chat talks to. Shown only when there is something to choose. */
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { useDismiss } from "../../components/useDismiss";
 import { agentIpc, errorMessage } from "../../lib/ipc";
 import { agentNote, signInAlso, type AgentChoice } from "./agents";
 import type { AgentId, AgentInfo, CliStatus } from "./types";
@@ -33,30 +34,37 @@ function useStatuses(choices: AgentChoice[]): Partial<Record<AgentId, CliStatus>
 }
 
 /** Closes on Escape and on a click elsewhere; `anchor` gets the focus back. */
-export function AgentPicker({ choices, anchor, onPick, onClose }: { choices: AgentChoice[]; anchor: RefObject<HTMLElement | null>; onPick: (agent: AgentId) => void; onClose: () => void }) {
+export function AgentPicker({
+  choices,
+  anchor,
+  onPick,
+  onClose,
+  className = "top-[36px] right-2",
+  title = "New chat with",
+}: {
+  choices: AgentChoice[];
+  anchor: RefObject<HTMLElement | null>;
+  onPick: (agent: AgentId) => void;
+  onClose: () => void;
+  /** Where it hangs; under the header of the chat in the pane unless said. */
+  className?: string;
+  title?: string;
+}) {
   const statuses = useStatuses(choices);
   const list = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
 
   useEffect(() => {
-    const el = list.current;
-    el?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
-    const away = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!el?.contains(t) && !anchor.current?.contains(t)) close.current();
-    };
-    window.addEventListener("mousedown", away, true);
-    return () => window.removeEventListener("mousedown", away, true);
-  }, [anchor]);
+    list.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  }, []);
+  useDismiss(list, anchor, onClose);
 
   return (
     <div
       ref={list}
-      className="absolute top-[36px] right-2 z-20 w-64 max-w-[calc(100%-16px)] rounded-md border border-line bg-panel py-1 shadow-lg"
+      className={`absolute z-20 w-64 max-w-[calc(100%-16px)] rounded-md border border-line bg-panel py-1 text-left shadow-lg ${className}`}
       data-testid="chat-agent-picker"
       role="dialog"
-      aria-label="New chat with"
+      aria-label={title}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
         e.preventDefault();
@@ -65,7 +73,7 @@ export function AgentPicker({ choices, anchor, onPick, onClose }: { choices: Age
         anchor.current?.focus();
       }}
     >
-      <div className="px-3 py-1 text-[11px] text-faint">New chat with</div>
+      <div className="px-3 py-1 text-[12px] text-faint">{title}</div>
       {choices.map((c) => {
         const cli = statuses[c.id];
         const trouble = c.info ? agentTrouble(c.info, cli) : null;
@@ -84,11 +92,11 @@ export function AgentPicker({ choices, anchor, onPick, onClose }: { choices: Age
           >
             <span className={`flex items-baseline justify-between gap-2 text-[12.5px] ${usable ? "" : "text-faint"}`}>
               <span>{c.name}</span>
-              {(!c.info || agentNote(c.id)) && <span className="text-[11px] text-faint">{c.info ? agentNote(c.id) : "coming"}</span>}
+              {(!c.info || agentNote(c.id)) && <span className="text-[12px] text-faint">{c.info ? agentNote(c.id) : "coming"}</span>}
             </span>
-            {trouble && <span className="block text-[11.5px] break-words text-warning">{trouble}</span>}
+            {trouble && <span className="block text-[12px] break-words text-warning">{trouble}</span>}
             {!trouble && cli?.note && (
-              <span className="block text-[11.5px] break-words text-muted" data-testid={`chat-agent-${c.id}-untested`}>
+              <span className="block text-[12px] break-words text-muted" data-testid={`chat-agent-${c.id}-untested`}>
                 {cli.note}
               </span>
             )}

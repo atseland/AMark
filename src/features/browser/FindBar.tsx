@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { findStatus, useBrowserFind } from "./store";
 
@@ -27,7 +28,8 @@ export function FindRow({ label, query, status, focusToken, onQuery, onStep, onC
   }, [focusToken]);
 
   return (
-    <div role="search" className="flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 py-1">
+    <div role="search" className="flex shrink-0 items-center gap-1.5 border-b border-line bg-app px-2.5 py-1.5">
+      <Icon name="search" size={14} className="shrink-0" />
       <input
         ref={input}
         value={query}
@@ -46,13 +48,13 @@ export function FindRow({ label, query, status, focusToken, onQuery, onStep, onC
         autoCapitalize="off"
         aria-label={label}
         placeholder={label}
-        className="h-7 min-w-0 flex-1 rounded border border-control bg-bg px-2.5 text-[13px] outline-none focus:border-accent"
+        className="h-7 min-w-0 flex-1 rounded-md border border-control bg-bg px-2 font-mono text-[12px] outline-none focus:border-accent"
       />
       <span aria-live="polite" className="shrink-0 px-1 text-[12px] whitespace-nowrap text-muted">
         {status}
       </span>
-      <IconButton icon="back" title="Previous match" disabled={!query} onClick={() => onStep(true)} className="rotate-90" />
-      <IconButton icon="forward" title="Next match" disabled={!query} onClick={() => onStep(false)} className="rotate-90" />
+      <IconButton icon="chevronUp" title="Previous match" disabled={!query} onClick={() => onStep(true)} />
+      <IconButton icon="chevronDown" title="Next match" disabled={!query} onClick={() => onStep(false)} />
       <IconButton icon="close" title="Close find" onClick={onClose} />
     </div>
   );

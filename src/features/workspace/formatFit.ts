@@ -1,16 +1,22 @@
-/** Which formatting buttons fit in the toolbar (the rest go into its menu). Widths in CSS px. */
-const BUTTON = 30; // a 28 px button and the gap after it
-const SEPARATOR = 11;
-const MENU = 30;
+/** Which writing buttons fit on the formatting bar; the rest go into "More". Widths in CSS px, with the gap. */
+export const TOOL_WIDTHS: Record<string, number> = {
+  bold: 34,
+  italic: 34,
+  strikethrough: 34,
+  inline_code: 36,
+  insert_link: 48,
+  insert_image: 58,
+  comment_new: 78,
+};
 
-/**
- * How many of `count` buttons to show in `width` px, with a separator before each button listed in
- * `separators`. Fewer than all leaves room for the menu button.
- */
-export function formatFit(width: number, count: number, separators: readonly number[]): number {
-  const needed = (n: number) => n * BUTTON + separators.filter((at) => n > at).length * SEPARATOR;
-  if (needed(count) <= width) return count;
-  let n = count - 1;
-  while (n > 0 && needed(n) + MENU > width) n--;
+/** How many of `ids`, from the front, fit in `width` px. */
+export function formatFit(width: number, ids: readonly string[]): number {
+  let used = 0;
+  let n = 0;
+  for (const id of ids) {
+    used += TOOL_WIDTHS[id] ?? 34;
+    if (used > width) break;
+    n++;
+  }
   return n;
 }

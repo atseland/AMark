@@ -578,7 +578,7 @@ fn author_or(a: &Map<String, Value>, default: &str) -> String {
     a.get("author").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(default).to_owned()
 }
 
-/// Makes a proposal: through the running app (it shows up in the drawer at once), else into the
+/// Makes a proposal: through the running app (it shows up in the margin at once), else into the
 /// queue folder in AMark's data, which the app imports at its next start. Either way the same
 /// store rules apply (reason required, an exact repeat of a rejected text refused...).
 fn propose(a: Map<String, Value>, store: &Store, default_author: &str) -> Result<Value, CliError> {
@@ -597,7 +597,7 @@ fn propose_with(mut a: Map<String, Value>, store: &Store, default_author: &str, 
     let out = store.submit(&sub, Dest::Queue).map_err(fail)?;
     let p = out.proposal();
     let message = format!(
-        "AMark is not running, so proposal {} for {} was queued; it appears in AMark (Review drawer, Proposals) the next time it starts. The file is untouched. You do not have to wait: carry on and mention proposal {} in your summary.",
+        "AMark is not running, so proposal {} for {} was queued; it appears in AMark (review margin, Proposals) the next time it starts. The file is untouched. You do not have to wait: carry on and mention proposal {} in your summary.",
         p.id, p.path, p.id
     );
     Ok(json!({"schema": "amark.proposal/1", "created": true, "queued": true, "proposal": p, "message": message}))
@@ -1014,7 +1014,7 @@ fn tool_defs() -> Value {
         {"name": "diff", "description": format!("Changes between two refs of a document ({ref_help}). Schema amark.diff/1."),
          "inputSchema": {"type": "object", "properties": {"path": path, "from": {"type": "string", "description": ref_help}, "to": {"type": "string", "description": "Default: current."}}, "required": ["path", "from"], "additionalProperties": false},
          "annotations": {"readOnlyHint": true}},
-        {"name": "propose_edit", "description": "Propose a change to a file without touching it: the user accepts or rejects it in AMark (Review drawer, Proposals). Use it for protected files (CLAUDE.md, AGENTS.md, .amark/policy.toml, .claude/settings.json, anything the policy marks `propose`) and when you want the user's say before a change. Give the whole new text as `content`, or an edit (old_string + new_string, or start_line + end_line + new_text), and a short `reason`; add `sources` (URLs) when the change builds on something you read on the web. Works when AMark is closed too: the proposal is queued and imported at the next start. You do not have to wait: carry on and mention the proposal id in your summary. A text the user already rejected is refused with their reason unless you set resubmit with a new reason.",
+        {"name": "propose_edit", "description": "Propose a change to a file without touching it: the user accepts or rejects it in AMark (review margin, Proposals). Use it for protected files (CLAUDE.md, AGENTS.md, .amark/policy.toml, .claude/settings.json, anything the policy marks `propose`) and when you want the user's say before a change. Give the whole new text as `content`, or an edit (old_string + new_string, or start_line + end_line + new_text), and a short `reason`; add `sources` (URLs) when the change builds on something you read on the web. Works when AMark is closed too: the proposal is queued and imported at the next start. You do not have to wait: carry on and mention the proposal id in your summary. A text the user already rejected is refused with their reason unless you set resubmit with a new reason.",
          "inputSchema": {"type": "object", "properties": {
             "path": path, "reason": {"type": "string", "description": "Why the change should be made (required)."},
             "content": {"type": "string", "description": "The whole new text of the file."},

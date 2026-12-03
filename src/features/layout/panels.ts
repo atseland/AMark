@@ -1,12 +1,17 @@
-import { formatKey, mainKey } from "../../app/keymap";
-import type { IconName } from "../../components/Icon";
-import type { PanelId } from "../../stores/panelFit";
+import { formatKey, keysOf } from "../../app/keymap";
+import type { PanelId } from "../../stores/layout";
 
-export const PANEL_INFO: Record<PanelId, { name: string; short: string; icon: IconName; command: string }> = {
-  sidebar: { name: "Sidebar", short: "sidebar", icon: "sidebar", command: "toggle_sidebar" },
-  drawer: { name: "Versions, review and sources", short: "versions & review", icon: "drawer", command: "toggle_drawer" },
-  browser: { name: "Browser", short: "browser", icon: "globe", command: "toggle_browser" },
-  chat: { name: "Agent chat", short: "agent chat", icon: "chat", command: "toggle_chat" },
+/** `name`: on a switch; `short`: in a sentence; `command`: the one in the View menu. */
+export const PANEL_INFO: Record<PanelId, { name: string; short: string; command: string }> = {
+  sidebar: { name: "Sidebar", short: "the sidebar", command: "toggle_sidebar" },
+  margin: { name: "Margin", short: "the margin", command: "toggle_margin" },
+  browser: { name: "Web", short: "the web pane", command: "toggle_browser" },
+  chat: { name: "Chat", short: "the chat pane", command: "toggle_chat" },
+  sources: { name: "Sources", short: "the sources pane", command: "toggle_sources" },
 };
 
-export const panelShortcut = (id: PanelId): string => formatKey(mainKey(PANEL_INFO[id].command));
+/** " (⌥⌘S)", or nothing for a command without a key. */
+export const panelShortcut = (id: PanelId): string => {
+  const key = keysOf(PANEL_INFO[id].command)[0];
+  return key ? ` (${formatKey(key)})` : "";
+};

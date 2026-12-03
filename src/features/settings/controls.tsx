@@ -25,7 +25,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
             {label}
           </label>
           {hint && (
-            <div id={ids.hint} className="mt-0.5 text-[11.5px] text-faint">
+            <div id={ids.hint} className="mt-0.5 text-[12px] text-faint">
               {hint}
             </div>
           )}
@@ -161,7 +161,7 @@ export function TextSetting({
 export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
-      <h3 className="mt-4 border-b border-line pb-1 text-[11px] tracking-wide text-faint uppercase">{title}</h3>
+      <h3 className="mt-4 border-b border-line pb-1 text-[12px] tracking-wide text-faint uppercase">{title}</h3>
       {children}
     </section>
   );

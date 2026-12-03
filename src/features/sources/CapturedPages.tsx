@@ -1,9 +1,11 @@
-/** The pages captured on this machine, cited or not: where the browser's Capture button puts them. */
+/** The pages captured on this machine that the active document does not cite: view or delete them. */
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "../../components/Icon";
+import { InlineConfirm } from "../../components/InlineConfirm";
+import { errorMessage } from "../../lib/ipc";
+import { useUi } from "../../stores/ui";
 import { useCapture } from "./captureStore";
 import { sourcesIpc, type Source } from "./ipc";
-import { useSources } from "./status";
+import { invalidateSources, useSources } from "./status";
 import { openSourceViewer } from "./viewer";
 
 function when(iso: string): string {
@@ -11,15 +13,60 @@ function when(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-export function CapturedPages() {
+const link = "min-h-6 shrink-0 rounded text-accent underline underline-offset-2 hover:bg-hover";
+
+function Page({ source, current, onDeleted }: { source: Source; current: boolean; onDeleted: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const title = source.title.trim() || source.url;
+  const remove = async () => {
+    try {
+      await sourcesIpc.remove(source.id);
+      invalidateSources([source.id]);
+      onDeleted();
+    } catch (e) {
+      useUi.getState().notify(`Could not delete the captured page: ${errorMessage(e)}`, "error");
+    }
+  };
+  return (
+    <li data-testid="captured-page" data-source={source.id} aria-current={current || undefined} tabIndex={-1} className={`am-card px-2.5 py-2 text-[12px] ${current ? "am-card-on" : ""}`}>
+      <div className="flex items-center gap-2.5">
+        <span className="min-w-0 flex-1 truncate font-semibold" title={title}>
+          {title}
+        </span>
+        <button type="button" className={link} data-testid="captured-view" aria-label={`View ${title}`} onClick={() => openSourceViewer({ sourceId: source.id })}>
+          View
+        </button>
+        <button type="button" className={link} data-testid="captured-delete" aria-label={`Delete ${title}`} aria-expanded={asking} onClick={() => setAsking(true)}>
+          Delete
+        </button>
+      </div>
+      <div className="truncate font-mono text-faint" title={source.final_url || source.url}>
+        {source.site.replace(/^https?:\/\//, "")} · captured {when(source.captured_at)} by {source.captured_by === "agent" ? "the agent" : "you"}
+      </div>
+      {asking && (
+        <InlineConfirm
+          testId="captured-delete-confirm"
+          question="Delete this captured copy? A citation of it, in this or another document, can then no longer be checked here."
+          confirm="Delete"
+          onConfirm={() => void remove()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </li>
+  );
+}
+
+/** `cited`: the sources the active document cites. `onListed`: the list was drawn anew. */
+export function CapturedPages({ cited, onListed }: { cited: ReadonlySet<string>; onListed?: () => void }) {
   const revealed = useCapture((s) => s.revealed);
   // Moves on when sources were captured, checked or deleted.
   const generation = useSources((s) => s.generation);
   const [list, setList] = useState<Source[]>([]);
-  const [open, setOpen] = useState(false);
-  const rows = useRef<HTMLUListElement>(null);
-  // The reveal this list has already moved to.
-  const done = useRef(0);
+  const [deletions, setDeletions] = useState(0);
+  const listed = useRef(onListed);
+  useEffect(() => {
+    listed.current = onListed;
+  });
 
   useEffect(() => {
     let gone = false;
@@ -32,49 +79,19 @@ export function CapturedPages() {
     return () => {
       gone = true;
     };
-  }, [generation, revealed?.seq]);
+  }, [generation, revealed?.seq, deletions]);
+  useEffect(() => listed.current?.(), [list]);
 
-  useEffect(() => {
-    if (revealed) setOpen(true);
-  }, [revealed]);
-
-  useEffect(() => {
-    if (!revealed || !open || done.current === revealed.seq) return;
-    const row = rows.current?.querySelector<HTMLElement>(`[data-source="${revealed.sourceId}"]`);
-    if (!row) return;
-    done.current = revealed.seq;
-    row.scrollIntoView?.({ block: "nearest" });
-    row.focus();
-  }, [revealed, open, list]);
-
-  if (!list.length) return null;
+  const shown = list.filter((s) => !cited.has(s.id));
+  if (!shown.length) return null;
   return (
-    <section aria-label="Captured pages" data-testid="captured-pages" className="flex max-h-[60%] shrink-0 flex-col border-t border-line">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-left text-[12px] font-medium text-muted hover:bg-hover hover:text-fg">
-        <Icon name="chevron" size={12} className={open ? "rotate-90" : ""} />
-        Captured pages ({list.length})
-      </button>
-      {open && (
-        <ul ref={rows} className="min-h-0 overflow-auto pb-1">
-          {list.map((s) => (
-            <li key={s.id}>
-              <button
-                type="button"
-                data-source={s.id}
-                aria-current={revealed?.sourceId === s.id || undefined}
-                title={`${s.final_url || s.url}\nOpen the captured copy`}
-                onClick={() => openSourceViewer({ sourceId: s.id })}
-                className={`block w-full px-3 py-1 text-left hover:bg-hover ${revealed?.sourceId === s.id ? "bg-selected" : ""}`}
-              >
-                <span className="block truncate text-[12.5px] text-fg">{s.title.trim() || s.url}</span>
-                <span className="block truncate text-[11px] text-muted">
-                  {s.site.replace(/^https?:\/\//, "")} · {when(s.captured_at)} by {s.captured_by === "agent" ? "the agent" : "you"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <section aria-label="Captured pages, not cited" data-testid="captured-pages" className="px-2.5 py-2.5">
+      <h2 className="pb-1.5 text-[12px] font-semibold text-faint">Captured pages, not cited ({shown.length})</h2>
+      <ul className="flex flex-col gap-2">
+        {shown.map((s) => (
+          <Page key={s.id} source={s} current={revealed?.sourceId === s.id} onDeleted={() => setDeletions((n) => n + 1)} />
+        ))}
+      </ul>
     </section>
   );
 }

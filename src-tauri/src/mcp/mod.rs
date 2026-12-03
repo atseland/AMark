@@ -328,7 +328,7 @@ impl AmarkServer {
                         let once = access.once_site;
                         let allowed = may_read.clone();
                         let may: crate::sources::MayRead = Arc::new(move |s: &str| once.as_deref() == Some(s) || allowed(s));
-                        self.host.capture_source(named.or(access.tab), may).await
+                        self.host.capture_source(named.or(access.tab), may, session.as_deref()).await
                     }
                     "get_source" => src::get_source(&crate::sources::store(), &args, &*may_read),
                     "list_sources" => match args.get("path").filter(|p| !p.is_null()) {
@@ -361,6 +361,13 @@ impl AmarkServer {
                         _ => client.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| "MCP client".to_owned()),
                     };
                     args.insert("_author".into(), Value::String(author));
+                }
+                // Which turn writes: the window relates what one turn changed in several files.
+                // (Added after the schema check, like `_author`.)
+                if matches!(def.name, "edit_document" | "insert_text" | "propose_edit" | "add_citation") {
+                    if let Some(turn) = session.as_deref().and_then(|s| self.host.agent().turn_name(&self.host, s)) {
+                        args.insert("_turn".into(), Value::String(turn));
+                    }
                 }
                 // A comment is signed with the name of the agent that writes it; the window's own
                 // default is Claude's, so only another agent is named. (Added after the schema
@@ -445,7 +452,7 @@ impl AmarkServer {
                     return text_error(private_page(def.name));
                 }
                 let reader = Reader { host: &self.host, session: session.as_deref(), trusted: autonomy(&self.host) == policy::Autonomy::Trusted, once: access.once_site };
-                match self.host.run_browser(tab, op).await {
+                match self.host.run_browser(tab, op, session.as_deref()).await {
                     Ok(mut v) => {
                         // The tool may have ended up on one (history, a link).
                         let here = v.get("url").and_then(Value::as_str).is_some_and(crate::private_data::is_private_page);

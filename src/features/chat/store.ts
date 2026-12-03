@@ -6,7 +6,7 @@ import { activeAgent, CLAUDE } from "./agents";
 import { useComposer } from "./composerStore";
 import { appendDelta, upsertItem } from "./itemState";
 import { holdsQueue, pendingIn, reusableChat, trackPending, type PendingByChat, type Queue, type Queued } from "./queue";
-import type { AgentId, AgentInfo, ApprovalChoice, ChatItem, CliStatus, Permission, SessionRow, SessionStatus } from "./types";
+import type { AgentId, AgentInfo, ApprovalChoice, Attachment, ChatItem, CliStatus, Permission, SessionRow, SessionStatus } from "./types";
 import { startWaiting } from "./waiting";
 
 interface ChatState {
@@ -37,8 +37,10 @@ interface ChatState {
   remove: (id: string) => Promise<void>;
   rename: (id: string, title: string) => Promise<void>;
   setModel: (model: string) => void;
-  /** Sends `text` with whatever is waiting in the composer (unless `keepComposer`). False: nothing was sent. */
-  send: (text: string, opts?: { keepComposer?: boolean }) => Promise<boolean>;
+  /** Sends `text` with whatever is waiting in the composer (unless `keepComposer`), and `attachments` given here. False: nothing was sent. */
+  send: (text: string, opts?: { keepComposer?: boolean; attachments?: Attachment[] }) => Promise<boolean>;
+  /** Reads a chat's messages if they are not in memory yet (a card shows a thread of a chat that is not on screen). */
+  load: (id: string) => Promise<void>;
   retry: () => Promise<void>;
   interrupt: () => void;
   respond: (approvalId: string, choice: ApprovalChoice) => void;
@@ -240,13 +242,18 @@ export const useChat = create<ChatState>((set, get) => ({
 
   setModel: (model) => set({ model }),
 
+  load: async (id) => {
+    if (!get().items[id] && !loading.has(id)) await loadItems(id);
+  },
+
   send: async (text, opts) => {
     let sid = get().activeId;
     if (!sid) sid = await get().newChat();
     if (!sid) return false;
     if (!get().items[sid]) set((s) => ({ items: { ...s.items, [sid!]: [] } }));
     const waiting = opts?.keepComposer ? { images: [], attachments: [] } : useComposer.getState().take();
-    const message = { text, model: get().model, ...waiting };
+    const own = (opts?.attachments ?? []).map((a, i) => ({ ...a, key: `own${i}` }));
+    const message = { text, model: get().model, images: waiting.images, attachments: [...own, ...waiting.attachments] };
     // While the agent works (or older messages wait their turn) the message is queued, in sight.
     if ((get().statuses[sid] ?? "idle") !== "idle" || get().queues[sid]) {
       setQueue(sid, (q) => ({ ...q, list: [...q.list, { ...message, key: `q${nextQueued++}` }] }));

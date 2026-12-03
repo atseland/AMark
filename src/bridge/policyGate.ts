@@ -45,17 +45,17 @@ export async function gateAccept(d: Doc, tool: string): Promise<void> {
 
 export function proposalMessage(id: string, path: string, created: boolean): string {
   return (
-    `${created ? `Proposal ${id} created` : `An identical proposal ${id} is already waiting`} for ${path}. The file is NOT changed: it keeps the text the user approved until they accept the proposal in AMark (Review drawer, Proposals). ` +
+    `${created ? `Proposal ${id} created` : `An identical proposal ${id} is already waiting`} for ${path}. The file is NOT changed: it keeps the text the user approved until they accept the proposal in AMark (review margin, Proposals). ` +
     `You do not have to wait: carry on with other work and mention proposal ${id} in your summary.`
   );
 }
 
 /** Turns "this is the text the document should have" into a proposal (the file is not touched). */
-export async function proposeText(d: Doc & { path: string }, next: string, reason: string | undefined, extra: { sources?: string[]; citations?: Array<{ source_id: string; quote: string }> } = {}): Promise<string> {
+export async function proposeText(d: Doc & { path: string }, next: string, reason: string | undefined, extra: { sources?: string[]; citations?: Array<{ source_id: string; quote: string }>; turn?: string } = {}): Promise<string> {
   if (!reason || !reason.trim()) {
     throw new Error(`${docTitle(d)} is in propose mode, so this edit becomes a proposal for the user and needs a reason. Call again with reason: "<why this change should be made>".`);
   }
-  const r = await proposalsIpc.submit({ path: d.path, content: next, reason, author: IN_APP_AUTHOR, current_text: d.text, ...(extra.sources ? { sources: extra.sources } : {}), ...(extra.citations ? { citations: extra.citations } : {}) }).catch((e: unknown) => {
+  const r = await proposalsIpc.submit({ path: d.path, content: next, reason, author: IN_APP_AUTHOR, current_text: d.text, ...(extra.sources ? { sources: extra.sources } : {}), ...(extra.citations ? { citations: extra.citations } : {}), ...(extra.turn ? { turn: extra.turn } : {}) }).catch((e: unknown) => {
     throw new Error(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e), { cause: e });
   });
   await refreshProposals();

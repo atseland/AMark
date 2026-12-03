@@ -2,13 +2,13 @@ import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { MenuButton } from "../../components/PopupMenu";
 import { splitName } from "../../components/strip";
-import { below, useElementWidth } from "../../components/useElementWidth";
+import { useElementWidth } from "../../components/useElementWidth";
 import { useTabStrip } from "../../components/useTabStrip";
-import { docTitle, isDirty, useDocuments, type Doc } from "../../stores/documents";
-import { fitOf, useLayout } from "../../stores/layout";
+import { docTitle, useDocuments, type Doc } from "../../stores/documents";
 import { runCommand } from "../../app/commands";
 import { formatKey, mainKey } from "../../app/keymap";
-import { PanelToggle } from "../layout/PanelToggle";
+import { useReview } from "../review/store";
+import { SAVE_WORDS, saveState } from "./saveState";
 import { useTabDrag } from "./useTabDrag";
 
 /** The id of the area the document tabs control (the editors). */
@@ -27,30 +27,56 @@ function Name({ doc }: { doc: Doc }) {
   );
 }
 
+/** "saved", "saving", "conflict" … beside the name. A failure is also announced. */
+function State({ doc }: { doc: Doc }) {
+  const review = useReview((s) => s.byDoc[doc.id]);
+  const state = saveState(doc, review);
+  const bad = state === "failed" || state === "conflict" || state === "missing";
+  return (
+    <span
+      data-testid="save-status"
+      data-state={state}
+      role={state === "failed" ? "alert" : undefined}
+      title={state === "failed" ? `Save failed: ${doc.saveError}` : undefined}
+      className={`flex shrink-0 items-center gap-0.5 font-sans text-[12px] font-normal ${bad ? "font-semibold text-danger" : "text-faint"}`}
+    >
+      {bad && <Icon name="alert" size={11} />}
+      {SAVE_WORDS[state]}
+    </span>
+  );
+}
+
+/** The open documents, in the title bar. */
 export function TabStrip() {
   const docs = useDocuments((s) => s.docs);
   const activeId = useDocuments((s) => s.activeId);
   const activate = useDocuments((s) => s.activate);
   const close = useDocuments((s) => s.close);
-  const sidebarShown = useLayout((s) => fitOf(s).shown.includes("sidebar"));
-  const strip = useTabStrip({ keys: docs.map((d) => d.id), active: activeId, activate, close });
+  const reviews = useReview((s) => s.byDoc);
+  const moveTab = useDocuments((s) => s.move);
+  const strip = useTabStrip({
+    keys: docs.map((d) => d.id),
+    active: activeId,
+    activate,
+    close,
+    move: (key, step) => {
+      const from = useDocuments.getState().docs.findIndex((d) => d.id === key);
+      const to = from + step;
+      if (from >= 0 && to >= 0 && to < useDocuments.getState().docs.length) moveTab(from, to);
+    },
+  });
   const { dragging, start } = useTabDrag(strip.list);
   const [bar, width] = useElementWidth<HTMLDivElement>();
-  // In a very narrow strip with more tabs than fit, the menu (same width) carries "New draft".
-  const noPlus = strip.edges.overflow && below(width, sidebarShown ? 370 : 450);
-  // What the tabs can have beside the buttons: a tab is never wider than that, so one is always whole.
-  // From the bar's width, not as a percentage of the row: the row is as wide as its tabs, and a
-  // percentage there counted as nothing, which cut off two short-named tabs in a wide window.
-  const room = width === null ? undefined : Math.max(64, width - (sidebarShown ? 180 : 270));
+  // What a tab can have beside the strip's own buttons: a tab is never wider than that, so one is
+  // always whole.
+  const room = width === null ? undefined : Math.max(64, width - 68);
 
   return (
-    <div ref={bar} data-tauri-drag-region className={`bar min-w-0 gap-1 pr-1.5 ${sidebarShown ? "pl-2" : "pl-[84px]"}`}>
-      {/* Beside the traffic lights, where the sidebar's own button was. */}
-      {!sidebarShown && <PanelToggle panel="sidebar" />}
-      <div {...strip.listProps} aria-label="Open documents" style={{ ...strip.listProps.style, ...(room ? { ["--tab-room" as string]: `${room}px` } : {}) }} className="no-drag relative flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+    <div ref={bar} data-tauri-drag-region className="flex min-w-0 flex-[1_1_0%] items-center gap-1 self-stretch">
+      <div {...strip.listProps} aria-label="Open documents" style={{ ...strip.listProps.style, ...(room ? { ["--tab-room" as string]: `${room}px` } : {}) }} className="no-drag relative flex min-w-0 items-center gap-1 overflow-x-auto p-px [scrollbar-width:none]">
         {docs.map((d) => {
           const active = d.id === activeId;
-          const dirty = isDirty(d);
+          const words = SAVE_WORDS[saveState(d, reviews[d.id])];
           return (
             <div
               key={d.id}
@@ -66,22 +92,22 @@ export function TabStrip() {
                 if (e.button === 0) activate(d.id);
                 if (e.button === 1) void close(d.id);
               }}
-              className={`group relative flex h-7 max-w-[220px] min-w-[min(136px,var(--tab-room,136px))] items-center rounded pr-1.5 text-[13px] select-none ${
-                active ? "bg-bg font-medium text-fg shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:bg-hover hover:text-fg"
+              className={`group relative flex h-[30px] max-w-[280px] min-w-[min(110px,var(--tab-room,110px))] items-center rounded-md border pr-1 font-mono text-[12px] select-none ${
+                active ? "border-control bg-bg font-semibold text-fg" : "border-transparent text-fg hover:bg-hover"
               } ${dragging === d.id ? "cursor-grabbing opacity-70" : ""}`}
             >
               <div
                 {...strip.tabProps(d.id)}
                 id={docTabId(d.id)}
                 aria-controls={DOC_PANEL_ID}
-                aria-label={`${docTitle(d)}${dirty ? ", unsaved changes" : ""}`}
+                aria-label={`${docTitle(d)}, ${words}`}
                 title={place(d)}
-                className="flex h-full min-w-0 flex-1 items-center rounded pr-1 pl-3"
+                className="flex h-full min-w-0 flex-1 items-center gap-2 rounded pr-0.5 pl-2.5"
               >
                 <Name doc={d} />
+                <State doc={d} />
               </div>
-              {dirty && <span className="mx-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted group-focus-within:hidden group-hover:hidden" title="Unsaved changes" data-testid="dirty-dot" />}
-              {/* Takes room only on the active, hovered or focused tab, but is always there for the keyboard. */}
+              {/* Takes room only on the hovered or focused tab, but is always there for the keyboard. */}
               <button
                 type="button"
                 aria-label={`Close ${docTitle(d)}`}
@@ -93,9 +119,7 @@ export function TabStrip() {
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => void strip.closeTab(d.id)}
-                className={`flex h-5 shrink-0 items-center justify-center overflow-hidden rounded text-muted hover:bg-hover hover:text-fg ${
-                  active && !dirty ? "w-5" : "w-0 opacity-0 group-focus-within:w-5 group-focus-within:opacity-100 group-hover:w-5 group-hover:opacity-100"
-                }`}
+                className="flex h-5 w-0 shrink-0 items-center justify-center overflow-hidden rounded text-muted opacity-0 group-focus-within:w-5 group-focus-within:opacity-100 group-hover:w-5 group-hover:opacity-100 hover:bg-hover hover:text-fg"
               >
                 <Icon name="close" size={11} />
               </button>
@@ -113,7 +137,7 @@ export function TabStrip() {
               key: d.id,
               label: docTitle(d),
               title: place(d),
-              hint: isDirty(d) ? "unsaved" : undefined,
+              hint: SAVE_WORDS[saveState(d, reviews[d.id])],
               checked: d.id === activeId,
               onSelect: () => activate(d.id),
             })),
@@ -121,13 +145,8 @@ export function TabStrip() {
           ]}
         />
       )}
-      {!noPlus && <IconButton icon="plus" title={`New draft (${formatKey(mainKey("new_draft"))})`} onClick={() => runCommand("new_draft")} />}
+      <IconButton icon="plus" title={`New draft (${formatKey(mainKey("new_draft"))})`} onClick={() => runCommand("new_draft")} />
       <div data-tauri-drag-region className="min-w-0 flex-1 self-stretch" />
-      <div role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
-        <PanelToggle panel="drawer" />
-        <PanelToggle panel="browser" />
-        <PanelToggle panel="chat" />
-      </div>
     </div>
   );
 }

@@ -135,6 +135,20 @@ mod mac {
         });
     }
 
+    /// Makes this webview the window's first responder: the keyboard is then the page's.
+    pub fn focus<R: Runtime>(wv: &Webview<R>, done: impl FnOnce(bool) + Send + 'static) {
+        let s = slot(done);
+        let s2 = s.clone();
+        let res = wv.with_webview(move |pv| {
+            let w = wk(pv.inner());
+            let focused = w.window().is_some_and(|win| win.makeFirstResponder(Some(w)));
+            finish(&s, focused);
+        });
+        if res.is_err() {
+            finish(&s2, false);
+        }
+    }
+
     /// Whether the keyboard focus (first responder) is inside this webview.
     pub fn has_focus<R: Runtime>(wv: &Webview<R>, done: impl FnOnce(bool) + Send + 'static) {
         let s = slot(done);
@@ -339,7 +353,7 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    call_js, click, find, has_focus, history, hold_focus, insert_text, keyboard_free, load_fresh, move_offscreen, plan_text, read_nav, release_focus,
+    call_js, click, find, focus, has_focus, history, hold_focus, insert_text, keyboard_free, load_fresh, move_offscreen, plan_text, read_nav, release_focus,
     restore_from_offscreen, send_keys, with_view,
 };
 
@@ -354,6 +368,10 @@ pub fn load_fresh<R: Runtime>(wv: &Webview<R>, url: &str) {
     if let Ok(u) = url.parse() {
         let _ = wv.navigate(u);
     }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn focus<R: Runtime>(wv: &Webview<R>, done: impl FnOnce(bool) + Send + 'static) {
+    done(wv.set_focus().is_ok());
 }
 #[cfg(not(target_os = "macos"))]
 pub fn has_focus<R: Runtime>(_: &Webview<R>, done: impl FnOnce(bool) + Send + 'static) {

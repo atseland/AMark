@@ -950,6 +950,121 @@ others" (Keychain, keys in the environment, Gemini's own folder to its own tools
 "What a pre-commit check needs". Claude Code's part of R2 rests on its deny-rule matching and
 was run against the stub only (a real `claude` run would write into `~/.claude`).
 
+## M9 phase 3: what moved near consent
+
+The server side of consent is as it was: `agent/approvals.rs`, the cards' facts and rules, the
+answers and how long a card waits are untouched. What changed is where AMark draws a card, what it
+draws in the page, and how the keyboard moves. For review:
+
+**Where a request stands** (`features/chat/placement.ts`, `requests.ts`, `RequestCards.tsx`)
+- Each waiting request has one place: under the page in the Web pane (click, type, choose, key or
+  JavaScript, about the tab on screen, with the page not covered by a captured copy), else the top
+  of the margin's lane, else a marker on the margin's strip that opens the card as a popover, and in
+  focus mode a popover under the title bar's chip. The transcript shows no card, only the way to it.
+- A place draws its cards only while it is on screen, so a card that cannot be seen does not exist
+  to the keyboard. Escape in the chat still declines the oldest request of the shown chat, but only
+  when its card is on screen; otherwise the first Escape brings it into sight and answers nothing.
+- The popovers close without answering on a click or a focus elsewhere.
+- The old-version view takes Escape before anyone else; it now leaves a request card's Escape
+  ("Deny") to the card (`versions/VersionPane.tsx`).
+- Cards of every chat are placed; one of another chat says which chat asks.
+- Cards can change places by what is on screen, and what is on screen can be changed by an agent
+  (a tab switch, `set_panels`). Against an answer aimed at another card: the 500 ms key guard starts
+  again whenever a card takes the focus (it now says "Keys work in a moment."), and a mouse click on
+  an answer is ignored for 500 ms after the card appeared or the cards beside it changed. A card
+  that held the keyboard and is drawn elsewhere keeps it.
+  *Corrected by the M9 review (M2, M3):* as written in phase 3 this did not cover movement. The
+  window started only when a card was drawn anew or the list of cards beside it changed; a card
+  that moved with its container (the lane sliding after `set_panels`, a download or sign-in row
+  pushing the cards under the page down) kept taking clicks, and an open popover could end up
+  under the native page and still take ⌘↵. The guard now follows the card's rectangle; see
+  "M9 review fixes" below.
+- The region under the page takes at most 55 % of the pane, gives way in a low window and scrolls;
+  the page's slot never drops below 96 px (a slot without height would leave the native view, which
+  paints above all HTML, where it was).
+
+**In the page** (`browser/agent.js`)
+- Beside the outline, a label says "agent wants to click / type / choose / press a key". It is a hint
+  and nothing more: no listener, `pointer-events: none`, words from a fixed table (nothing of the
+  call is written into the page), in a closed shadow tree on an element beside `body`, placed so that
+  it never covers the target, or not drawn. Consent is only ever AMark's own HTML, outside the page's
+  rectangle; nothing in a page reaches AMark's IPC.
+- The page learns something it could only infer before: an element AMark added says that a question
+  about an element is pending. (The outline's animation was already visible to a page through
+  `getAnimations()`.) The page can hide, move or remove the label, and can imitate a card inside its
+  own rectangle; clicking such an imitation answers nothing.
+- The probe that decides whether a real input arrived ignores changes of AMark's own label: its
+  coming, going and moving, never a change the page makes. *Corrected by the M9 review (L4):* in
+  phase 3 `pagesOwn` ignored every change of the label, the page's own included; it now tells them
+  apart (`own` in `agent.js`).
+
+**Keyboard**
+- Enter in the address bar and "Focus page" (⌥⌘↓) make the page the window's first responder
+  (`browser_focus_page`). After Enter this happens only once the page is on screen and only if the
+  user has done nothing else meanwhile: a keystroke, a click or a focus elsewhere calls it off.
+- F6 / ⇧F6 in a page are taken by the app's event monitor before the page sees them
+  (`browser/events.rs`), so no page can keep the keyboard. Keys the agent sends do not pass that
+  monitor. The sign-in fields are still never focused by AMark.
+
+**The user's own actions that write or send**
+- "Cite" and "Pick a captured page" are the user's edits. Only a quote that `sources_check_quote`
+  finds in the captured text is written, through the citation code (page text is escaped there and
+  drawn as text in the picker). Captures made by the agent are listed as such.
+- "Ask agent" attaches the selected text as the "Selection" button did; "Ask agent to find a source"
+  writes the same message as "Ask agent to fix" did into the box, and the user sends it.
+- "Live page" loads the captured address in a tab of its own, as "Open live page" did (a user
+  navigation, so the site counts as opened). The rows above it go when that tab leaves the site
+  (an origin since the M9 review, L3; phase 3 compared host names).
+- Focus mode is not ended by an agent that shows the browser, except when the page has never had a
+  place on screen in this window (none could be made then). The margin now opens by itself for a
+  waiting request unless the user set it to a strip.
+
+## M9 review fixes
+
+The security review of M9 found three ways around a card (M1 to M3) and five places where what
+the user is shown said less than what happens (L1 to L5). Finding, fix, test:
+
+| | Finding | Fix | Test |
+| --- | --- | --- | --- |
+| M1 | ⌥Enter and Format > Follow Link on a web link of a document went through `browser_navigate`, which marks the site "opened by the user". The link's text is whoever wrote it (an agent, perhaps) and the Formatted view hides the address: one keystroke gave the agent a site it could then navigate to, and download from, without a card. | A command of its own, `browser_follow_link`, which never calls `mark_visited`. The destination is judged like a navigation of the agent (`link_destination` → `mcp::policy::nav_decision`): a site the panel has not shown, or an address with a long path, query or fragment, is asked about first in a dialog that names the host as AMark's URL parser reads it (not a name before an `@`) and the address (shown up to its first 300 characters, followed by its length: the native dialog cannot scroll; corrected in round 2); otherwise a notice says the host as the page opens. Rust refuses an unconfirmed follow of such an address. The tab counts as driven by the agent until the user touches the page, so a download the link starts is judged like one of the agent. Only `http(s)` addresses; a link is never turned into a search. ⌘-click and the link tooltip only ever follow headings and files (`links/clicks.ts`); a web address in the tooltip goes to the default browser (`window.rs`, `on_new_window`), not to the panel. | `browser::tests::a_document_link_is_judged_like_an_agent_navigation`; `links/keyFollow.test.ts` ("a web link of a document") |
+| M2 | The 500 ms click guard started only when a card was drawn anew or the list beside it changed. A card that moved with its container was not covered: the lane sliding after `set_panels`, rows above the page pushing the cards under it. No test exercised `movedAt`. | The guard follows geometry (`chat/cardGuard.ts`): each card reads its rectangle on every frame and again at the moment of a click or key, and the window starts again whenever it changed. Any change of what the shell shows (the fit, the active browser tab) and every `set_panels` call starts it for all cards, also where a rectangle happens to be the same. The same window now holds for keys. The card's own "Keys work in a moment." line is not taken for a move. | `chat/cardGuard.test.tsx` |
+| M3 | A request popover was placed once and on window resize, and did not register as an overlay: after a layout change it could lie under the native page (which paints above all HTML) and still take ⌘↵. | The popover registers with `useOverlayGuard`, so the page gives way to its still image for as long as it is open; it follows its anchor frame by frame and closes when the anchor is gone; its cards start their guard again when they have moved (M2). | `chat/placement.test.tsx` ("hides the native page while the popover is open…", "closes the popover when its anchor is gone…") |
+| L1 | "Always in this chat" on a card of another chat named the wrong chat. | Such a card says "Always in the chat “name”", and "delete that chat" for how long it lasts. | `chat/cardGuard.test.tsx` ("names the chat it is granted to") |
+| L2 | The attachment of "Ask about a change" carried the agent's recorded reason as a plain sentence, and a long attachment was cut at the end, which could cut off the closing instruction and the key. The field did not say which chat receives the question. | The reason is fenced, cut at 500 characters and introduced as text that is not an instruction. Too long an attachment is shortened inside the Before / After fences; the closing lines always arrive whole. Under the field: "Goes to the chat “name”" or "Starts a new chat". | `review/ask.test.ts` ("fences and clips the recorded reason…", "says which chat a question goes to") |
+| L3 | Next to "verified", the Sources list and the viewer showed the title the footnote gives (text of the document). `elsewhere` compared host names, so another port or scheme of the cited host counted as the same site. `openLive` opened a tab and then navigated "the active tab". | The viewer's bar shows the captured page's own title, and "cited as “…”" where the footnote's differs; a card in the list then says what the captured page calls itself (`titleDiffers`). `elsewhere` compares origins, with the one exception the navigation policy also makes (`http` → `https`, with or without `www.`). `browser_navigate` takes the tab's id, and the viewer passes the id of the tab it opened. | `sources/status.test.ts`, `sources/statusCards.test.tsx` ("says the captured page's own title…"), `sources/SourceViewer.test.tsx` ("takes another port…"), `sources/viewerStore.test.ts` ("opens a new tab…") |
+| L4 | The in-page label set its properties one by one, once; a page could add its own and keep the label over another element. `pagesOwn` ignored the page's own changes of the label. The label was in screenshots taken while a card waited. | On every look (scroll, resize, every 400 ms) the label's whole `style` is written anew if anything touched it; then its rectangle is measured, and a label that is not where AMark put it, covers the element, or was moved in the page's tree is taken away for good (the outline stays). AMark's own writes are taken out of the probe's observer as they are made (`own`), so every other record about the label counts as the page's change. While any mark is out, a screenshot hides the labels for the moment of the picture (`hints`; they come back by themselves after 3 s if nobody says so). | `browser/agent.test.ts` ("writes its whole style anew…", "goes away when it does not stand where AMark put it…", "is never drawn over the element…", "stays out of a picture…", "counts what the page does to the label…") |
+| L5 | Review > Agent Mode acted on the active document without naming it; an agent can switch tabs while the menu is open. | The submenu's first line names the active document and its mode and follows a tab switch (`set_menu_label`, which can only write lines that do nothing). The document is taken once, when the item is chosen; a change that gives the agent more room (an unknown mode counts as the strictest) is asked about first with the file's name, and the answer applies to that document, whatever tab is active by then. A notice names the file afterwards. | `policy/menuMode.test.ts`; `window::tests::the_agent_mode_menu_names_its_document_on_a_line_that_does_nothing` |
+
+What stays as it is, on purpose:
+
+- A followed link does not make its site "visited" even after the user said yes in the dialog: the
+  yes is for this one page. The agent's own later navigation there asks on a card, as before.
+- AMark cannot learn when the native menu opens (the menu is built once, in Rust), so "the
+  document when the menu opened" is replaced by the line that names the document at every moment
+  and the question that names it once more before anything gets looser. Making a mode stricter
+  needs no question; the notice says which file it was.
+- The label is hidden from screenshots on a best-effort basis: a page that does not answer within
+  400 ms is photographed as it is. The text snapshot and a capture's text never contained it.
+- The frame-by-frame reading of a card's rectangle runs only while a card waits.
+
+## M9 review fixes, round 2
+
+A re-check of the fixes above. The findings that touch what the user is shown or asked:
+
+| | Finding | Fix | Test |
+| --- | --- | --- | --- |
+| 4 | M2 was not whole: a card button pressed from the keyboard (a `click` without a mouse) was taken at once, and every `set_panels` call started the window again, so an agent calling it with nothing to change, over and over, could keep a card that stood still from ever being answered. | Every way of pressing a card's button waits for the card to stand still; a keyboard press also waits as long after the focus came in as a key does. `set_panels` starts the window again only when what is shown changed (the fit or the side view); a call that changes nothing does nothing to the cards. | `chat/cardGuard.test.tsx` ("round 2, 4" tests) |
+| 6 | L3 was not whole: the Sources list still headed a card with the footnote's title beside "verified", the "calls itself" line stayed silent when one title contained the other, and the viewer showed the footnote's title when the capture had none. | Beside the verification mark stands only what the capture says: its own title, else its own address (`capturedName`). The document's wording is shown on its own as "cited as “…”" whenever its words differ, also when it is part of the captured title. | `sources/statusCards.test.tsx`, `sources/SourceViewer.test.tsx`, `sources/status.test.ts` |
+| 7 | The source bar (which speaks for the cited site) could stay over another tab when the active tab changed while the live tab was being opened. | Switches made while opening are noted and reconciled when the tab is there: if another tab is in front, the viewer closes. | `sources/viewerStore.test.ts` ("round 2, 7" tests) |
+| 8 | L5 named the file by its base name only: two open `notes.md` read the same in the menu and in the question that asks before the agent gets more room. | The menu line, the question and the notice name the file by as much of its path as tells it from the other open documents with the same name. | `policy/menuMode.test.ts` ("round 2, 8") |
+| 10 | L4: two screenshots at once shared one flag; the first to finish brought the label back while the second was still taking its picture. | The page script counts the pictures under way and shows the labels again when the last one is done (still at most 3 s after the last hide). | `browser/agent.test.ts` ("round 2, 10") |
+| 11 | M1's row said the dialog shows the whole address; it is clipped at 300 characters. | The row says what is shown. The host, which decides the site, is always shown whole. | – |
+
+Also in this round, not security findings but the same kind of care: Reject all is bound to the
+document it was asked about and names it, and in audit mode commits only the changes its
+confirmation showed; an old version on screen also stops Find & Replace and review Undo; identical
+edits no longer swap Ask threads. See "M9 review fixes, round 2" in `docs/DEVLOG.md`.
+
 ## How to check
 
 - `pnpm typecheck && pnpm lint && pnpm test`
@@ -968,3 +1083,265 @@ was run against the stub only (a real `claude` run would write into `~/.claude`)
 A writing tool aimed at a file outside the agent's scope is refused before the file is opened
 (`bridge/scope.ts::preflightAgentWrite`, called from the bridge dispatcher), so a refused call
 leaves no tab and no entry in the recent files.
+
+### M9 review fixes, round 3
+
+- **Card guard:** an agent's `set_panels` that only switches the tab of a hidden side panel no longer counts as a change on screen, so repeating it cannot keep a still card from being answered.
+- **Page labels in screenshots:** each screenshot holds the labels out of sight under its own id and releases only that hold; a late screenshot can no longer bring the labels back while another is being taken.
+
+## M9 fixes from phase 6: what a review decision applies to
+
+Found while recording the README media: an agent's footnote reference written right next to a
+pending change from outside AMark became part of that change. Rejecting the outside change also
+removed the agent's reference; accepting it accepted the agent's text with it, under the outside
+change's "Not approved" label. A decision applied to text the user had not been shown as part of it.
+
+The rule since round 2 of these fixes: **a decision changes exactly what the user saw and chose,
+never less and never more, and never changes who a remaining change is attributed to.** Where AMark
+cannot prove who did what, it shows one change with all its writers ("mixed"), as before.
+
+What a decision applies to now:
+
+- **Edits of different writers are split only where the record proves it.** The provenance record
+  (`review/lanes.ts`) keeps, with every removal, the baseline text it removed (a replacement records
+  its removal too). `computeChanges` reads the current text back into the baseline from that record:
+  baseline characters, removals and each writer's new text. Only when that gives the baseline exactly
+  are the edits of different writers (you, outside AMark, and each agent edit with its own reason)
+  separate changes, each with exactly its own old and new text, so accepting or rejecting one leaves
+  the other's text and writer as they are. Otherwise (a record stored before the removed text was
+  kept, or one that no longer matches) nothing is split: the changes are the diff's, each with all
+  the writers in its range. When a writer replaces another writer's whole replacement, the removal
+  goes with the later writer. Whether a change is cosmetic (hidden) is decided on the whole edit
+  before it is split, so a punctuation-only piece is never hidden while the piece beside it removes
+  words.
+- **A footnote is decided whole, only when that is certain** (`review/footnotes.ts`, from the parsed
+  baseline and text, so a `[^x]` in a code block is no footnote). A change that adds a footnote
+  reference and a change that adds its definition are decided together only when: one writer made
+  both (the same agent edit, not just "an agent"); the label is nowhere in the baseline; every
+  reference to and definition of the label lies whole inside these changes (another writer's words in
+  the definition, or another reference elsewhere, and they are not paired); and the changes that come
+  along are nothing but references or nothing but definitions. So accepting a typo fix next to an old
+  reference never accepts another edit's definition, and two references to one new note are decided
+  with their definition, all three, so none is left without the other.
+- **The extra decision is shown before it is made.** The card says "Also decides A7: the other half
+  of its footnote", and its buttons are named "Accept A1 and A7"; selecting the change frames its
+  partner too (dashed). The Undo offer names both ("Accepted A1 and A7"); Accept block, Accept and
+  Reject of what the bar showed name what they took along and count it. The agent's `list_changes`
+  gives `decided_with`, `accept_change` / `reject_change` answer with both ids, and a rejection proposed
+  in `propose` mode names both.
+- **Decisions are applied exactly.** Several changes are applied right to left, and at one place
+  (two insertions, or an insertion beside a replacement) the later one first, so the baseline after
+  Accept block is the text that was shown. A rejection settles the record change by change (the
+  restored text is the baseline's, the other changes keep their writers) instead of attributing the
+  whole step by a diff. An audit rejection decides the whole set once and uses it for the commit, the
+  uncommitted fallback, the ledger and the count.
+- **Damaged records**: stored lanes are checked entry by entry; a bad entry is dropped, the rest kept.
+
+Tests: `review/round2.test.ts`, `review/writers.test.ts`, `review/service.test.ts` ("M9 fixes from
+phase 6, 1", "… round 2 …"), `review/auditService.test.ts` ("… round 2, C10 …"),
+`review/formattedPlugin.test.ts` ("M9 fixes from phase 6, round 2").
+
+### Round 3: two rules, checked by a fuzz run
+
+Round 3 states the rule above as two invariants and checks them with a property test
+(`review/fuzz.test.ts`, which writes random sessions of you, outside AMark and two agent edits, and
+keeps the truth character by character beside the record) and with the reproductions of the reviews
+(`review/round3.test.ts`):
+
+- **R1, fail closed on authorship.** No text is labelled You unless the record proves you wrote it.
+  A change the record cannot prove (an older record without the removed text, one that no longer
+  fits the text, or text whose lane is `unknown`) is shown as "Writer not known" with every writer
+  its range holds, and the agent tools mark it `writer_not_known`. Text an editor's own Undo or Redo
+  puts back, and text an Undo of a decision restores when the record of what happened since is lost,
+  is recorded as `unknown`: it can be anyone's.
+- **R2, a decision touches only its own change.** After one Accept or Reject (with the other half of
+  its footnote), every other change keeps its writer, its old text and its new text. A removal
+  records the lanes of other writers' pending text it took out (`took`), so a deletion inside
+  someone else's text leaves a trace and the result is both of theirs; a coarse rewrite is cut
+  around another writer's text it kept whole; each removal belongs to exactly one change and is
+  settled only by it.
+- **What was decided is what was shown.** Every decision carries fingerprints of the changes the
+  user (or the agent, from `list_changes`) saw: writer, place, old and new text. When the list has
+  changed meanwhile, the decision is refused ("changed while you were deciding") instead of being
+  applied to something else. This holds for a card, Accept block, Accept and Reject of what the bar
+  showed, the agent tools and the audit rejection; the audit's uncommitted fallback re-checks the set
+  and reports the number of changes it really rejected.
+- **A decision never leaves half a footnote.** Pairing needs the same agent edit: every agent edit
+  has its own id, and a plain `agent` lane (no edit id) never pairs. Where a decision would still
+  leave a reference without its definition or a definition without a reference, it is refused, and
+  the message names the change to decide with it. *(Replaced in round 4: footnotes warn, never
+  refuse; rename pairing is gone. See below.)*
+- **The extra decision is said in words before the click**: the card's buttons read "Accept A1 and
+  A7" / "Reject A1 and A7", Accept block reads "Accept block with A7", and an audit rejection's notice
+  says "Rejected A1 with A7 (the other half of its footnote)".
+
+Tests: `review/round3.test.ts`, `review/fuzz.test.ts` (1,500 sessions in the suite; 2,000,000 run
+once for this round), `review/service.test.ts` ("round 3"), `review/auditService.test.ts` ("round 3"),
+`editor/undoOrigin.test.ts`, `bridge/policyGate.test.ts`.
+
+### Round 4: simpler, and footnotes never lock you out
+
+- **Footnotes warn, never refuse.** A reference without its definition is a flaw in the text, not a
+  danger, so it never stops a decision. Reject is applied and says what it left behind ("[^a] now
+  has no definition", "the definition of [^a] now has nothing referring to it"), in the toast, the
+  Undo offer and the agent's answer ("Note: …"). Accept is applied too, with the same words about the
+  accepted text; where accepting other changes as well would make the footnote whole, the card offers
+  that as its own button ("Accept A1 and A2"). Accept block, Accept and Reject of what the bar showed,
+  Reject all and the audit rejection warn the same way. Only a reference and a definition added by the
+  same agent edit are still decided together (as before). A footnote label renamed by one edit is no
+  longer paired (it paired an unrelated `Bad` → `Good` on the same line). `[^x]` in inline code or a
+  code block is no footnote.
+- **Nothing that changes words is hidden.** A difference is cosmetic only when the sequence of
+  words and numbers is the same, sentence punctuation included: joining or splitting words or
+  numbers (`not able` → `notable`, `10-20` → `1020`, `5 000` → `5000`) and a sign on a number
+  (`500` → `-500`, `100` → `>100`, `A-B` → `A+B`) are shown. Changed list or heading markers are shown.
+- **R1 needs proof for insertions too**: a change the record does not prove (here, an insertion
+  over a record that does not read back) is "Writer not known" even when it removes nothing.
+- **One writer's edit is shown whole, as the record holds it.** The display no longer re-diffs an
+  edit into smaller pieces and rewrites the record to match, so what is decided is the record's own
+  piece and nothing has to be rewritten. Both diffs anchor on lines and words that occur once on
+  each side before a character diff, so a big rewrite keeps an untouched paragraph its own writer's.
+- **What was decided is what was shown, also for Reject all and the agent.** Reject all checks the
+  changes against the list captured when its dialog opened, footnote partners included. An agent
+  change id names the `list_changes` call it came from (`ch3-ab12@s7`), so a second chat listing the
+  same document cannot change what the first one's ids mean; an id from an unknown list is refused.
+  The audit fallback matches identical fingerprints one to one, in order, and rejects nothing when
+  the numbers differ.
+- **An editor Undo or Redo back to a text already seen** (with the same baseline) gets the record
+  that text had, so your own typing undone and typed again stays yours, and an agent edit redone is
+  the agent's. Undo back to the baseline leaves no changes. Any other text an Undo puts back stays
+  "Writer not known".
+- **R2 is checked by replay** (`review/invariants.ts`): each change is the operation of one writer
+  (full writer key) on the baseline; after a decision, the remaining operations must be the ones
+  before it without the decided ones, in the same order, however they are cut. A punctuation mark
+  moved to another change, words reordered or text passed to another agent call are caught (the
+  previous check, which compared letters, missed all three).
+
+Tests: `review/round4.test.ts`, `review/service.test.ts` ("round 4"), `bridge/policyGate.test.ts`
+("round 4"), `review/fuzz.test.ts` (now with joined and split words, numbers and signs; 1,000,000
+sessions run once for this round).
+
+### Round 5: never show less than main
+
+The rule of this round: **anything main listed is listed.** Where in doubt, the conservative choice.
+
+- **Only spacing and pure formatting are hidden.** Round 4 counted the characters it knew to matter;
+  round 5 counts every character but spacing, except a short list of formatting marks: `*` and `_`
+  used as emphasis, backticks, link brackets `[` `]`, and the mark that starts a line (bullet,
+  number, heading, quote), which is compared on its own, on the first line too. Invisible and
+  direction characters (zero-width space, word joiner, soft hyphen, RLO / PDF, U+FEFF, U+034F) are
+  never spacing. `~~` and `|` count. Nothing in or beside code (inline, fenced or indented) is hidden.
+  And main's own rule (`normalizeCosmetic`) must agree as well, so no difference main showed can be
+  hidden. Of the 102 cases of the re-check (Fable), the branch hides only `**not**` → `not` and the
+  three known limits below; main hid 38 of them, and none that main showed is hidden.
+- **An Undo gives back a record only when it is sure.** The editor's Undo / Redo back to a text gets
+  the record that text had only within one baseline generation (every change of the baseline starts
+  a new one: accept, Accept all, a baseline set or brought back, an audit refresh, the Undo of an
+  accept), and only when that text was only ever seen with one record. Agent text rejected and then
+  typed by you, then both undone, is "Writer not known", not yours. About 20 MB of texts are kept
+  per document.
+- **An agent's change id must name its list.** A bare id (`ch3-ab12`), or one of a list AMark no
+  longer keeps (200 lists), is refused with "Call list_changes again". Lists are named by random
+  tokens, so another chat cannot guess or reuse one. The tool's description no longer promises ids
+  valid until the document changes.
+- **A long rewrite stays one change per paragraph.** The record's diff compares lines first and
+  words inside each changed block (main and the branch both give 3, 12, 48 and 96 changes for 3, 12,
+  48 and 96 rewritten paragraphs; the branch gave 1 for 48). A large change that is mostly the same
+  text says its few changed words on the card ("In words: removes “not”"); an agent call's insertion
+  right where another call removed text is compared with that text. This is display only: what is
+  decided is still the change as recorded.
+- **"Accept A1 and A2" only takes footnote halves along.** It is offered only when every other
+  change it takes is nothing but references or definitions (a definition's own line); the card says
+  before the click what it also accepts, and selecting the change frames those too. A renamed label
+  (`[^old]` → `[^new]` in both places) warns and offers the joint accept: a change's labels are read
+  from the footnote marks it is in, not from a `[^` in its text.
+- **Every agent answer says what a footnote is left with**: `accept_all`, `reject_all` and the
+  descriptions of proposed rejections too ("[^n] would then have no definition").
+
+**Known limits** (also in `docs/STATUS.md`): splitting or joining paragraphs, and a no-break or
+ideographic space swapped for a space, are spacing and stay hidden, as on main. The approval card
+of `accept_change` does not name the change (as on main). A removal that takes another writer's
+text stays one change of both (fail closed).
+
+Tests: `review/round5.test.ts`, `review/service.test.ts` ("round 5"), `review/formattedPlugin.test.ts`
+("round 5"), `bridge/policyGate.test.ts` ("round 5"), `mcp::registry::tests::list_changes_promises_no_plain_ids`,
+`review/fuzz.test.ts` (with symbols, quotes, invisible and direction characters).
+
+### Round 6: two simple rules in place of heuristics
+
+Round 5 still hid an agent's meaning where its list of formatting marks guessed wrong (a nested
+bullet joined into a minus sign, `Free shipping*`, `__init__`, `items[0]`, `- [ ] paid`, a link
+made or unlinked, a fence holding `~~~literal`), and an Undo could still give agent text to you
+when the cache had only your record of that text. Round 6 replaces both heuristics with rules.
+
+- **Rule C: a change by anyone but you is never hidden.** Agent, outside, Writer not known and mixed
+  changes are hidden only when they differ in spaces or tabs at the ends of lines and in nothing
+  else: the same line breaks, the same indents, every other character the same, and no hard line
+  break (two spaces before a line that goes on) made or removed. The round-5 judgement of spacing
+  and formatting applies only to a change the record proves is yours alone, where it hides the
+  noise of your own editing and of saving. Of the 110 cases of the round-5 re-check (Fable), an
+  agent's version of every one is shown (main hid 81). The fuzz run checks it against the truth:
+  any hidden change another writer had a hand in must differ only in that spacing.
+- **Rule U: an editor Undo or Redo never gives text to you.** The record an Undo brings back (a
+  text seen before in the same baseline generation, with one record only) has every part that was
+  yours turned into Writer not known; text equal to the baseline has no changes; anything else it
+  puts back is Writer not known. Undoing and redoing your own typing therefore shows Writer not
+  known; that is the price of never showing an agent's text as yours (agent `Claim.` with the
+  baseline set away and back, or with its record pushed out of the cache, then typed again by you
+  and undone twice).
+- **A large change says how it differs from the baseline.** Every insertion or replacement of 60
+  characters or more by anyone but you lists the differences between the baseline and the text,
+  cut as main cuts them, that overlap or touch it ("Against the baseline: removes not"), however
+  many agent calls removed and put back the text. More than 12 are counted ("Differs from the
+  baseline in N places; the first 12"); text equal to the baseline says so; never nothing. Each
+  piece is its own marked element (no quotes the agent's text could close), cut after 40
+  characters with how many more there were.
+- **"Accept A1 and A2" counts only real definitions.** A `[^q]:` in a sentence or a heading is a
+  reference, not a definition (a definition starts its line, indented three spaces at most), so it
+  offers no joint accept; the card names the other half's writer ("Also accepts A2 (Agent)").
+
+Tests: `review/round6.test.ts`, `review/service.test.ts` ("round 6"), `review/fuzz.test.ts` (rule C
+against the truth).
+
+### Round 7: never You for text you did not type; In words never omits, never overstates
+
+Rule C trusts what the record proves is yours, so every way text reached the record as yours
+without your typing it was closed. Where who wrote something cannot be told, it is Writer not
+known.
+
+- **A restore is not yours.** An agent's `restore_version` is that call's own edit; a restore by you
+  (a version or a git commit's text) is Writer not known (or, when the record holds that very text
+  in this baseline generation, the writers it proves, never You). Edit, save a version, reject all,
+  restore: the agent's text comes back as the agent's, shown.
+- **An agent's insertion at the cursor in the Formatted view is the agent's**: the editor reports it
+  at once, under the agent's lane, and your typing before it is reported first as yours.
+- **Text that changed while the review loaded is Writer not known.**
+- **The Undo of a decision** gives your text back as yours only when nothing was written since the
+  decision; otherwise what it would give to you is Writer not known (an agent took your sentence out
+  and put it back: not yours).
+- **The Undo offer of a citation** puts text back as Writer not known, or as its proven writer.
+- **In words lists every difference** (12 at first, "Show all N" for the rest, in the card), also for
+  a change under 60 characters whenever the differences around it are more than the change itself
+  (a paragraph put back in short pieces), and on a selected row of a grouped card. It **never names
+  another writer's text**: only the change's own and the baseline's characters (another's are "…").
+  Direction and invisible characters are shown as `⟨U+XXXX⟩`, each side isolated (`unicode-bidi:
+  isolate`), so an agent's text cannot turn the card's words around.
+- **"Accept A1 and A2" counts only a definition the Markdown parser finds** (not one in an HTML
+  comment or a fence).
+
+**Known limits** (as on main, not worse): the Formatted editor re-serialises structure an agent
+wrote when you type beside it (a `[Terms]: url` definition inlined into a link, `---` under a
+paragraph making a heading, `www.` autolinked), recorded as your keystroke; pasted text is the
+paster's; an agent's trailing spaces in a fence's info string or a table row are hidden (spacing at
+line ends, rule C); a paragraph moved elsewhere is one long piece in In words.
+
+- **Final check:** "nothing written since" is decided by a per-document write counter, not by
+  comparing states, so an agent that brings the record back to exactly how the decision left it
+  (take your sentence out, put it back, `accept_all`) still makes the Undo give Writer not known. A
+  `[^x]` inside an HTML comment is no footnote mark (no joint accept, no warning).
+  In words never clips the old side (baseline text), so a word replaced across two agent calls is
+  still named; a lone carriage return ends a footnote definition's line; blank-looking characters
+  (Hangul fillers, Braille blank, variation selectors, control characters) are escaped too.
+
+Tests: `review/round7.test.ts`, `review/round7Formatted.test.ts`, `review/service.test.ts` ("round
+7"), `bridge/policyGate.test.ts` ("round 7").

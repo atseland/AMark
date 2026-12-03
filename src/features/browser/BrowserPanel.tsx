@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { matches } from "../../app/keymap";
+import { ariaKey, formatKey, mainKey, matches } from "../../app/keymap";
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/Icon";
 import { MenuButton } from "../../components/PopupMenu";
 import { below, useElementWidth } from "../../components/useElementWidth";
 import { browserIpc } from "../../lib/ipc";
 import { useSettings } from "../../stores/settings";
+import { WebRequests } from "../chat/RequestCards";
 import { CaptureButton, CaptureNotice } from "../sources/CaptureControls";
 import { useCapture } from "../sources/captureStore";
 import { ViewerBar, ViewerBody, ViewerFindBar } from "../sources/SourceViewer";
@@ -16,6 +17,7 @@ import { FindBar } from "./FindBar";
 import { LoadFailurePage } from "./LoadFailurePage";
 import { NoticeAnnouncer, NoticeButton, NoticeList } from "./Notices";
 import { useOverlayActive } from "./overlay";
+import { focusPageNow, usePageFocus } from "./pageFocus";
 import { activeTabOf, isBlankUrl, newBrowserTab, useBrowser, useBrowserFind } from "./store";
 import { BROWSER_PANEL_ID, BrowserTabStrip } from "./TabStrip";
 import { useSlotBounds } from "./useSlotBounds";
@@ -31,14 +33,14 @@ const SUGGESTIONS = [
  * address keeps its width; a wide one has room for the word beside the Capture icon.
  * `external`: the address "Open in default browser" opens, when there is one.
  */
-function PageActions({ tab, url, disabled, external, folded, labelled }: { tab: number; url: string; disabled: boolean; external: string; folded: boolean; labelled: boolean }) {
+function PageActions({ tab, url, disabled, external, folded, word }: { tab: number; url: string; disabled: boolean; external: string; folded: boolean; word: "none" | "short" | "full" }) {
   const captured = useCapture((s) => s.captured[tab]?.url === url);
   const busy = useCapture((s) => !!s.busy[tab]);
   const openExternal = () => void browserIpc.openExternal(external).catch(() => undefined);
   if (!folded) {
     return (
       <>
-        <CaptureButton tab={tab} url={url} disabled={disabled} labelled={labelled} />
+        <CaptureButton tab={tab} url={url} disabled={disabled} word={word} />
         <IconButton icon="external" title="Open in default browser" disabled={!external} onClick={openExternal} />
       </>
     );
@@ -137,7 +139,10 @@ export function BrowserPanel() {
   const zoom = useSettings((s) => s.prefs.zoom);
   const overlay = useOverlayActive();
   const findOpen = useBrowserFind((s) => s.open);
-  const viewing = useSourceViewer((s) => s.request !== null);
+  // The captured copy stands in the page's place; with "Live page" chosen the page is on screen.
+  const viewing = useSourceViewer((s) => s.request !== null && s.mode === "copy");
+  const cited = useSourceViewer((s) => s.request !== null);
+  const said = usePageFocus((s) => s.said);
   const slot = useRef<HTMLDivElement>(null);
   useSlotBounds(slot, zoom);
   const [toolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
@@ -155,6 +160,7 @@ export function BrowserPanel() {
     if (noticesOf !== null && !listing && !viewing) setNoticesOf(null);
   }, [noticesOf, listing, viewing]);
   const narrow = below(toolbarWidth, 340);
+  const noticeButton = useRef<HTMLButtonElement>(null);
   const retry = () => {
     useCapture.getState().navigated(nav.activeTab);
     void browserIpc.reload();
@@ -163,20 +169,24 @@ export function BrowserPanel() {
 
   return (
     <section
-      className="flex h-full flex-col bg-panel"
+      className="flex h-full flex-col overflow-hidden bg-panel"
       aria-label="Browser"
       onKeyDown={(e) => {
+        if (matches(e.nativeEvent, "focus_page") && hasPage && !viewing) {
+          e.preventDefault();
+          void focusPageNow();
+          return;
+        }
         // The page's own ⌘T comes from the app (`browser/events.rs`); these are the panel's controls.
         if (!matches(e.nativeEvent, "browser_new_tab")) return;
         e.preventDefault();
         if (!e.repeat) void newBrowserTab();
       }}
     >
-      <BrowserTabStrip tabs={nav.tabs} activeTab={nav.activeTab} covered={viewing} flagged={new Set(nav.notices.map((n) => n.tab))} />
-      {viewing ? (
-        <ViewerBar />
-      ) : (
-        <div ref={toolbar} className="relative flex h-9 shrink-0 items-center gap-1 border-b border-line bg-panel px-2">
+      {!viewing && <BrowserTabStrip tabs={nav.tabs} activeTab={nav.activeTab} flagged={new Set(nav.notices.map((n) => n.tab))} />}
+      {cited && <ViewerBar />}
+      {!viewing && (
+        <div ref={toolbar} className="relative flex h-10 shrink-0 items-center gap-1.5 border-b border-line bg-app px-2.5">
           <IconButton icon="back" title="Back" disabled={!nav.canGoBack} onClick={() => void browserIpc.back()} />
           {/* Where there is no room, a button that would do nothing gives its place to the address. */}
           {!(narrow && !nav.canGoForward) && <IconButton icon="forward" title="Forward" disabled={!nav.canGoForward} onClick={() => void browserIpc.forward()} />}
@@ -187,15 +197,14 @@ export function BrowserPanel() {
           )}
           {/* A draft address belongs to the tab it was typed in. */}
           <AddressBar key={nav.activeTab} url={address} failed={!!failure} compact={below(toolbarWidth, 460)} />
-          <NoticeButton count={notices.length} open={listing} onToggle={() => setNoticesOf(listing ? null : nav.activeTab)} />
-          <PageActions
-            tab={nav.activeTab}
-            url={nav.url}
-            disabled={!hasPage}
-            external={failure || hasPage ? address : ""}
-            folded={narrow}
-            labelled={toolbarWidth !== null && toolbarWidth >= 520}
-          />
+          {/* For the keyboard: out of sight until it has it. */}
+          {hasPage && (
+            <button type="button" data-testid="focus-page" aria-keyshortcuts={ariaKey(mainKey("focus_page"))} className="am-btn no-drag sr-only focus:not-sr-only" onClick={() => void focusPageNow()}>
+              Focus page <kbd className="am-kbd">{formatKey(mainKey("focus_page"))}</kbd>
+            </button>
+          )}
+          <PageActions tab={nav.activeTab} url={nav.url} disabled={!hasPage} external={failure || hasPage ? address : ""} folded={narrow} word={below(toolbarWidth, 440) ? "none" : below(toolbarWidth, 560) ? "short" : "full"} />
+          <NoticeButton ref={noticeButton} count={notices.length} open={listing} labelled={toolbarWidth !== null && toolbarWidth >= 480} onToggle={() => setNoticesOf(listing ? null : nav.activeTab)} />
           <div
             aria-hidden
             className="pointer-events-none absolute -bottom-px left-0 h-[2px] bg-accent transition-[width,opacity] duration-200"
@@ -203,13 +212,29 @@ export function BrowserPanel() {
           />
         </div>
       )}
-      {listing && <NoticeList notices={notices} onClose={() => setNoticesOf(null)} />}
-      {viewing ? <ViewerFindBar /> : findOpen && <FindBar />}
-      {nav.auth && <AuthPrompt key={nav.auth.id} auth={nav.auth} />}
-      <Downloads downloads={nav.downloads} />
+      {/* The rows between the address bar and the page, since nothing can be drawn over the page.
+          In this order; where the pane is too low for them all, they scroll among themselves. */}
+      <div className="flex min-h-0 flex-col overflow-y-auto empty:hidden" data-testid="browser-rows">
+        {listing && (
+          <NoticeList
+            notices={notices}
+            onClose={() => {
+              setNoticesOf(null);
+              noticeButton.current?.focus();
+            }}
+          />
+        )}
+        {!viewing && <CaptureNotice activeTab={nav.activeTab} />}
+        {nav.auth && <AuthPrompt key={nav.auth.id} auth={nav.auth} />}
+        <Downloads downloads={nav.downloads} />
+        {viewing ? <ViewerFindBar /> : findOpen && <FindBar />}
+      </div>
       <NoticeAnnouncer notices={nav.notices} />
-      {!viewing && <CaptureNotice activeTab={nav.activeTab} />}
-      {/* Focusable, so that a click on what is drawn here gives the browser the keyboard (⌘W). */}
+      <div role="status" className="sr-only" data-testid="page-focus-said">
+        {said}
+      </div>
+      {/* Focusable, so that a click on what is drawn here gives the browser the keyboard (⌘W).
+          Never lower than this: a slot without height would leave the native view where it was. */}
       <div
         id={BROWSER_PANEL_ID}
         role="tabpanel"
@@ -217,7 +242,7 @@ export function BrowserPanel() {
         aria-label={viewing ? "Captured copy" : undefined}
         aria-labelledby={viewing ? undefined : `browser-tab-${nav.activeTab}`}
         ref={slot}
-        className="relative min-h-0 flex-1 overflow-hidden outline-none!"
+        className="relative min-h-24 flex-1 overflow-hidden outline-none!"
       >
         {failure && !viewing ? (
           <LoadFailurePage failure={failure} canGoBack={nav.canGoBack} onRetry={retry} />
@@ -228,6 +253,7 @@ export function BrowserPanel() {
         )}
         {viewing && <ViewerBody />}
       </div>
+      <WebRequests />
     </section>
   );
 }

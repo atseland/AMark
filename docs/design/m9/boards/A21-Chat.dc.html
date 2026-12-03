@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A16 Chat in full size</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="tab on mono">retrieval.md <span class="st">saved</span></button>
+<button class="tab mono">AGENTS.md</button>
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="seg" aria-label="Panels"><button aria-label="Sidebar"><svg class="i" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM6 3v10"/></svg></button><button class="on">Margin 10</button><button>Web</button><button class="on">Chat</button></span>
+<span class="seg"><button class="on">Formatted</button><button>Source</button></span>
+<button class="b">Export</button>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<div class="center">
+<div class="bar">
+<span class="h">3 / 10</span>
+<button class="b ic" aria-label="Previous change"><svg class="i" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></button>
+<button class="b ic" aria-label="Next change"><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<span class="vr"></span>
+<span class="h">1 of 10 decided</span>
+<button class="b p">Accept remaining 9</button>
+</div>
+<main class="docwrap" id="doc">
+<article class="page">
+<div class="fm">owner: platform · status: draft</div>
+<h1>Retrieval spec</h1>
+<p>Rules for how agents fetch project context <ins class="yo">before they act</ins><span class="tag yo">Y1</span>.</p>
+<h2>Requirements</h2>
+<ul>
+<li>Agents MUST read <code>AGENTS.md</code> and the spec for the area they touch before editing.</li>
+<li><span class="cur"><del>Agents should try to keep context small.</del> <ins class="ag">Agents MUST keep loaded specs under 40k tokens and list the files they dropped.</ins><span class="tag ag">A3</span></span></li>
+<li>Chunks are <span class="cm">800 tokens</span><span class="tag">C1</span> with 100 overlap<ins class="ag">, counted with the active model's tokenizer</ins><span class="tag ag">A4</span>. <span class="tag">[2] missing</span></li>
+</ul>
+<h2>Precedence</h2>
+<p>When two specs disagree, <del>the newer one wins</del> <ins class="ou">the more specific path wins</ins><span class="tag ou">O6</span>. <span class="tag">[1] verified</span></p>
+</article>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 6px 16px">
+<div class="row mut" style="justify-content: center">Chat is open in the side pane <button class="b">Back to one line</button></div>
+</section>
+</div>
+<aside class="strip" aria-label="Review margin, collapsed to markers">
+<button style="margin-top: 96px"><span class="tag yo">Y1</span></button>
+<button class="on" style="margin-top: 60px; border-color: var(--accent)"><span class="tag ag">A3</span></button>
+<button><span class="tag">C1</span></button>
+<button><span class="tag ag">A4</span></button>
+<button style="margin-top: 40px"><span class="tag ou">O6</span></button>
+</aside>
+<aside class="pane" aria-label="Agent chat" style="background: var(--bg)">
+<div class="hd">
+<span class="seg"><button class="on">Chat</button><button>Web</button><button>Sources</button></span>
+<span class="sp"></span>
+<button class="b ic" aria-label="Close pane"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<div class="hd">
+<button class="b">Tighten Requirements<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<button class="b ic" aria-label="New chat">+</button>
+<span class="sp"></span>
+<button class="b">Gemini · default model<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+<button class="b" aria-expanded="true">Permissions 2</button>
+</div>
+<div class="hd" style="flex-direction: column; align-items: stretch">
+<div class="row"><span>Read pages on <span class="mono">github.com</span></span><span class="mut">until the agent is done</span><span class="sp"></span><button class="b">Withdraw</button></div>
+<div class="row"><span>Click “Export results” on <span class="mono">evals.acme.dev</span></span><span class="mut">always in this chat</span><span class="sp"></span><button class="b">Withdraw</button></div>
+<div class="mut">This chat works in <span class="mono">~/acme/specs</span></div>
+</div>
+<div class="feed">
+<div class="msg">
+<div class="row"><span class="chip"><span class="mono">retrieval.md</span> L12, selection</span><span class="chip">Browser screenshot</span></div>
+Why 40k? Where does the number come from?
+</div>
+<button class="step" style="align-self: flex-start">Thought for 12 s<svg class="i" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg></button>
+<div class="row">
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>read <span class="mono">evals.md</span></span>
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>edit <span class="tag ag">A3</span> <a href="#doc">Show in document</a></span>
+<span class="step"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>edit <span class="mono">evals.md</span> stopped: file is in propose mode</span>
+</div>
+<div>From <span class="mono">evals.md</span>: answer quality drops past 40k on the current suite. I proposed stating the number there too (P1), since I may not edit that file.</div>
+<div class="card" style="border-color: var(--err)">
+<div class="row"><svg class="i" viewBox="0 0 16 16"><path d="M8 2l6 11H2zM8 6v4M8 11.5v.5"/></svg><span class="h">Gemini stopped: you are signed out</span></div>
+<div>Sign in again in a terminal, then retry. Your message is kept.</div>
+<div class="row"><span class="url" style="flex: 0 0 120px">gemini</span><button class="b">Copy command</button><button class="b p">Retry</button></div>
+</div>
+</div>
+<div class="ft">
+<div class="q row"><span class="h">Queued 1</span>Also check Precedence<span class="sp"></span><button class="b">Edit</button><button class="b ic" aria-label="Remove"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+<div class="comp">
+<input type="text" aria-label="Message to agent" placeholder="Write a message">
+<div class="row">
+<button class="b">Image</button><button class="b">Browser screenshot</button><button class="b">Selection</button>
+<span class="sp"></span><span class="mut">18.9k tokens · $0.04</span>
+<button class="b p">Send</button>
+</div>
+</div>
+</div>
+</aside>
+</div>
+<footer class="sb"><span class="mono">specs/retrieval.md</span><span>Mode: Direct (policy.toml)</span><span class="sp"></span><span>Agent: stopped, signed out</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

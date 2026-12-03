@@ -2,26 +2,39 @@
 import { browserIpc, errorMessage, ipc } from "../lib/ipc";
 import { activeDoc, useDocuments } from "../stores/documents";
 import { useFolder } from "../stores/folder";
-import { isPanelShown, useLayout } from "../stores/layout";
+import { isPanelShown, useLayout, type PanelId } from "../stores/layout";
 import { useComposer } from "../features/chat/composerStore";
 import { clampZoom, useSettings, ZOOM_STEP } from "../stores/settings";
 import { useUi } from "../stores/ui";
 import { getEditor, type FormatCommand } from "../features/editor/formatCommands";
 import { dialogOpen } from "../components/Dialog";
 import { beginComment } from "../features/comments/actions";
-import { cyclePanel } from "../features/layout/focusCycle";
+import { cyclePanel, leavePage } from "../features/layout/focusCycle";
+import { askAboutSelection } from "../features/chat/askSelection";
+import { beginCite } from "../features/sources/cite";
+import { focusPageNow } from "../features/browser/pageFocus";
 import { useLinkDialog } from "../features/links/linkDialogStore";
 import { formatOf } from "../features/workspace/formatTools";
 import { pushMenuChecks } from "../features/writing/menuSync";
 import { closeBrowserTabByKey, handleModL, newBrowserTab, routeBrowserFind } from "../features/browser/store";
-import { saveVersionActive } from "../features/versions/store";
+import { READING_VERSION, saveVersionActive, viewingVersion } from "../features/versions/store";
 import { useFind } from "../features/find/store";
 import { focusFolderSearch } from "../features/search/store";
 import { requestQuit } from "./quit";
 import { useExport } from "../features/export/store";
 import { useImageDialog } from "../features/images/store";
-import { toggleFocus, toggleTypewriter } from "../features/writing/modes";
+import { leaveFocusMode, toggleFocus, toggleTypewriter } from "../features/writing/modes";
 import { CLOSE_TAB_EVENT } from "../components/useTabStrip";
+import { runReviewCommand } from "../features/review/shortcuts";
+import { runUndo, topUndo } from "../features/review/undo";
+import { openReviewOptions } from "../features/review/ReviewOptions";
+import { setModeFromMenu } from "../features/policy/menuMode";
+import { stepChangedFile } from "../features/git/store";
+import { useChat } from "../features/chat/store";
+import type { AgentMode } from "../features/policy/ipc";
+import type { SideView } from "../stores/layout";
+import { followLinkAtCursor } from "../features/links/keyFollow";
+import { openSelectionMenu } from "../features/editor/selectionToolbar";
 
 /** Where a command came from: a button of the document's own toolbar says which document is meant. */
 export type CommandSource = "toolbar" | "menu-or-key";
@@ -33,6 +46,8 @@ export type CommandSource = "toolbar" | "menu-or-key";
  */
 function onDocument(source: CommandSource, run: () => void): void {
   if (!useDocuments.getState().activeId || dialogOpen()) return;
+  // An old version stands in the document's place: nothing writes into the live text behind it.
+  if (viewingVersion(useDocuments.getState().activeId)) return useUi.getState().notify(READING_VERSION);
   if (source === "toolbar") return run();
   const at = document.activeElement;
   if (at?.closest("input, textarea, select, .ProseMirror .cm-editor")) return;
@@ -64,8 +79,13 @@ async function clearRecents(): Promise<void> {
 /** The File > Open Recent items carry their path in the id (`window.rs`). */
 export const OPEN_RECENT = "open_recent:";
 
-function togglePanel(id: "sidebar" | "drawer" | "browser" | "chat"): void {
-  useLayout.getState().toggle(id);
+function togglePanel(id: PanelId): void {
+  // Asked for from focus mode, a panel is to be seen: focus mode ends.
+  if (useLayout.getState().focus) {
+    leaveFocusMode();
+    useLayout.getState().setFocus(false);
+    useLayout.getState().setVisible(id, true);
+  } else useLayout.getState().toggle(id);
   // A native check item flips itself when clicked, also when the window had no room for the panel.
   setTimeout(pushMenuChecks, 0);
 }
@@ -134,6 +154,92 @@ export function runCommand(id: string, source: CommandSource = "menu-or-key"): v
       break;
     case "comment_new":
       onDocument(source, () => beginComment());
+      break;
+    case "cite":
+      onDocument(source, () => beginCite());
+      break;
+    case "ask_agent":
+      onDocument(source, askAboutSelection);
+      break;
+    case "follow_link":
+      onDocument(source, () => void followLinkAtCursor());
+      break;
+    case "selection_menu":
+      onDocument(source, () => {
+        if (!openSelectionMenu()) useUi.getState().notify("Select some text in the Formatted view first; the menu is for the selection.");
+      });
+      break;
+    case "select_next_occurrence":
+    case "select_all_occurrences":
+      onDocument(source, () => {
+        const d = activeDoc();
+        if (d?.view !== "source") return useUi.getState().notify("Selecting occurrences works in the Source view (⌘R switches).");
+        getEditor(d.id, "source")?.occurrences?.(id === "select_all_occurrences" ? "all" : "next");
+      });
+      break;
+    case "review_undo": {
+      const id = docs.activeId;
+      if (id && topUndo(id)) runUndo(id);
+      else useUi.getState().notify("No review action to undo.");
+      break;
+    }
+    case "review_options":
+      if (docs.activeId && !dialogOpen()) openReviewOptions(docs.activeId);
+      break;
+    case "agent_mode_direct":
+    case "agent_mode_audit":
+    case "agent_mode_propose":
+    case "agent_mode_comment":
+      void setModeFromMenu(id.slice("agent_mode_".length) as AgentMode);
+      break;
+    case "git_next_file":
+    case "git_prev_file":
+      void stepChangedFile(id === "git_next_file" ? 1 : -1);
+      break;
+    case "show_files":
+    case "show_outline":
+    case "show_versions": {
+      if (useLayout.getState().focus) {
+        leaveFocusMode();
+        useLayout.getState().setFocus(false);
+      }
+      const view = id.slice("show_".length) as SideView;
+      useLayout.getState().showSide(view);
+      setTimeout(() => document.querySelector<HTMLElement>('[data-panel="sidebar"]')?.focus(), 0);
+      break;
+    }
+    case "chat_new":
+      void useChat
+        .getState()
+        .newChat()
+        .then(() => {
+          useLayout.getState().setVisible("chat", true);
+          useComposer.getState().focus();
+        });
+      break;
+    // The review and comment commands (their keys are caught in `review/shortcuts.ts` first).
+    case "change_next":
+    case "change_prev":
+    case "change_accept":
+    case "change_reject":
+    case "comment_next":
+    case "comment_prev":
+    case "comment_cards":
+    case "comment_markers":
+    case "review_list":
+    case "file_next":
+    case "file_prev":
+      if (!dialogOpen()) runReviewCommand(id);
+      break;
+    // Bound where the keyboard is: in the browser's controls, and (natively) in the page.
+    case "focus_page":
+      void focusPageNow();
+      break;
+    case "leave_page":
+      leavePage(1);
+      break;
+    case "leave_page_back":
+      leavePage(-1);
       break;
     // The formatting commands, handled above by `formatOf` (listed for the registry check).
     case "bold":
@@ -220,8 +326,11 @@ export function runCommand(id: string, source: CommandSource = "menu-or-key"): v
     case "toggle_sidebar":
       togglePanel("sidebar");
       break;
-    case "toggle_drawer":
-      togglePanel("drawer");
+    case "toggle_margin":
+      togglePanel("margin");
+      break;
+    case "toggle_sources":
+      togglePanel("sources");
       break;
     case "toggle_browser":
       togglePanel("browser");

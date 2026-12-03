@@ -48,7 +48,7 @@ export function OutsideBanner({ doc }: { doc: Doc }) {
   };
   const noBaseline = st.basis === "none";
   return (
-    <div className="mx-3 mt-2 rounded-lg border border-danger/40 bg-panel px-3 py-1.5 text-[12.5px]" data-testid="outside-banner" role="group" aria-label="Changed outside AMark, not approved">
+    <div className="mx-3 mt-2 rounded-lg border border-danger bg-bg px-3 py-1.5 text-[12.5px]" data-testid="outside-banner" role="group" aria-label="Changed outside AMark, not approved">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-fg">Changed outside AMark — not approved</span>
         <span className="text-muted">{noBaseline ? "This file has never been approved or committed." : "The file on disk is not the text you last approved."}</span>
@@ -65,14 +65,17 @@ export function OutsideBanner({ doc }: { doc: Doc }) {
           >
             Revert to approved
           </button>
-          <button className="rounded px-2 py-0.5 text-muted hover:bg-hover" aria-expanded={shown} data-testid="outside-toggle" onClick={() => setShown((v) => !v)}>
-            {shown ? "Hide changes" : "Show changes"}
-          </button>
+          {!conflict && (
+            <button className="rounded px-2 py-0.5 text-muted hover:bg-hover" aria-expanded={shown} data-testid="outside-toggle" onClick={() => setShown((v) => !v)}>
+              {shown ? "Hide changes" : "Show changes"}
+            </button>
+          )}
         </span>
       </div>
-      {conflict && <div className="mt-1 text-[12px] text-muted">This change overlaps your edits: choose a version in the card above first, then approve or revert.</div>}
-      {shown && !noBaseline && <Changes doc={doc} st={st} />}
-      {shown && noBaseline && <div className="mt-1 text-[12px] text-muted">There is nothing to compare with: read the document below before approving it.</div>}
+      {conflict && <div className="mt-1 text-[12px] text-muted">This change overlaps your edits. Resolve the conflict in the margin first.</div>}
+      {/* While it waits for the conflict, the two versions stand on the conflict's card. */}
+      {shown && !conflict && !noBaseline && <Changes doc={doc} st={st} />}
+      {shown && !conflict && noBaseline && <div className="mt-1 text-[12px] text-muted">There is nothing to compare with: read the document below before approving it.</div>}
     </div>
   );
 }

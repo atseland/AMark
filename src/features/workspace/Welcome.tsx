@@ -8,6 +8,8 @@ import { useDocuments } from "../../stores/documents";
 import { useFolder } from "../../stores/folder";
 import { useLayout } from "../../stores/layout";
 import { focusPanel } from "../layout/focusCycle";
+import { useWaitingFiles } from "../review/toReview";
+import { WaitingWelcome } from "./Waiting";
 
 const key = (id: string) => formatKey(mainKey(id));
 const SHOWN = 5;
@@ -29,14 +31,14 @@ function Recents({ title, icon, items, open }: { title: string; icon: IconName; 
   if (!items.length) return null;
   return (
     <section className="min-w-[min(14rem,100%)] flex-1" aria-label={title}>
-      <h2 className="mb-1 px-2 text-[11px] tracking-wide text-faint uppercase">{title}</h2>
+      <h2 className="mb-1 px-2 text-[12px] tracking-wide text-faint uppercase">{title}</h2>
       <ul>
         {items.slice(0, SHOWN).map((r) => (
           <li key={r.path}>
             <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] hover:bg-hover" title={r.path} onClick={() => open(r.path)}>
               <Icon name={icon} size={14} className="shrink-0 text-muted" />
               <span className="max-w-[75%] shrink-0 truncate">{basename(r.path)}</span>
-              <span className="min-w-0 truncate text-[11px] text-faint">{basename(dirname(r.path))}</span>
+              <span className="min-w-0 truncate text-[12px] text-faint">{basename(dirname(r.path))}</span>
             </button>
           </li>
         ))}
@@ -57,10 +59,10 @@ function Link({ icon, label, command, onClick }: { icon: IconName; label: string
   );
 }
 
-/** Shows a panel (it may already be open) and puts the keyboard in it. */
+/** Shows a tenant of the pane (it may already be there) and puts the keyboard in it. */
 function reveal(panel: "browser" | "chat") {
   useLayout.getState().setVisible(panel, true);
-  setTimeout(() => focusPanel(panel), 80);
+  setTimeout(() => focusPanel("pane"), 80);
 }
 
 export function Welcome() {
@@ -68,6 +70,9 @@ export function Welcome() {
   const recentFolders = useFolder((s) => s.recentFolders);
   const openFile = useDocuments((s) => s.openFile);
   const openFolder = useFolder((s) => s.openFolder);
+  const folder = useFolder((s) => s.folder);
+  const waiting = useWaitingFiles();
+  if (folder && waiting.length) return <WaitingWelcome files={waiting} />;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="welcome">
       {/* `m-auto` centres without cutting the top off when the column is shorter than this. */}

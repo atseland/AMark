@@ -2,7 +2,7 @@
  * What the browser refused or could not do in a tab. Nothing here expires or pushes the page down
  * by itself: a count in the toolbar (and a mark on the tab) opens the list.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { browserIpc, errorMessage, type BrowserNotice } from "../../lib/ipc";
@@ -14,11 +14,13 @@ const dismiss = (id: number) => void browserIpc.noticeDismiss(id).catch((e: unkn
 
 const countWords = (n: number) => `${n} notice${n === 1 ? "" : "s"} for this tab`;
 
-export function NoticeButton({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+/** `labelled`: with the word, where the toolbar has room for it. */
+export function NoticeButton({ count, open, onToggle, labelled = false, ref }: { count: number; open: boolean; onToggle: () => void; labelled?: boolean; ref?: Ref<HTMLButtonElement> }) {
   if (!count) return null;
   const title = `${countWords(count)}. ${open ? "Hide" : "Show"} them`;
   return (
     <button
+      ref={ref}
       type="button"
       data-testid="notice-button"
       aria-label={title}
@@ -26,10 +28,11 @@ export function NoticeButton({ count, open, onToggle }: { count: number; open: b
       aria-expanded={open}
       aria-controls={open ? LIST_ID : undefined}
       onClick={onToggle}
-      className={`no-drag inline-flex h-7 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11.5px] font-semibold text-warning tabular-nums hover:bg-hover ${open ? "bg-selected" : ""}`}
+      className={`no-drag inline-flex h-7 shrink-0 items-center gap-1 rounded-full border-2 border-danger px-2 text-[12px] font-semibold text-danger tabular-nums hover:bg-hover ${open ? "bg-selected" : ""}`}
     >
-      <Icon name="alert" size={15} />
+      <Icon name="alert" size={14} />
       {count}
+      {labelled && <span>{count === 1 ? "notice" : "notices"}</span>}
     </button>
   );
 }
@@ -39,35 +42,44 @@ const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digi
 /** A row under the toolbar (HTML cannot be drawn over the native view), shown when asked for. */
 export function NoticeList({ notices, onClose }: { notices: BrowserNotice[]; onClose: () => void }) {
   const latestFirst = [...notices].reverse();
+  const box = useRef<HTMLDivElement>(null);
+  // Opened from its button: the keyboard goes into the list.
+  useEffect(() => box.current?.focus(), []);
   return (
     <div
+      ref={box}
       id={LIST_ID}
       role="region"
       aria-label="Notices for this tab"
+      tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
+          e.stopPropagation();
           onClose();
         }
       }}
-      className="flex max-h-44 shrink-0 flex-col border-b border-line bg-panel text-[12px]"
+      className="flex max-h-44 shrink-0 flex-col border-b border-line bg-app text-[12px]"
     >
-      <ul className="min-h-0 overflow-y-auto">
+      <div className="flex shrink-0 items-center gap-2 px-2.5 pt-1.5">
+        <Icon name="alert" size={14} className="shrink-0 text-danger" />
+        <span className="min-w-0 flex-1 font-semibold">Refused in this tab</span>
+        {notices.length > 1 && (
+          <button type="button" className="am-btn no-drag" onClick={() => notices.forEach((n) => dismiss(n.id))}>
+            Dismiss all
+          </button>
+        )}
+        <IconButton icon="close" size={12} title="Hide the notices" onClick={onClose} />
+      </div>
+      <ul className="min-h-0 overflow-y-auto pb-1">
         {latestFirst.map((n) => (
-          <li key={n.id} className="flex items-start gap-2 px-3 py-1">
-            <span className="shrink-0 pt-0.5 text-[11px] text-faint tabular-nums">{time(n.at)}</span>
-            <span className="min-w-0 flex-1 pt-px break-words text-fg select-text">{n.message}</span>
+          <li key={n.id} className="flex items-start gap-2 py-0.5 pr-2.5 pl-8">
+            <span className="shrink-0 pt-1 text-faint tabular-nums">{time(n.at)}</span>
+            <span className="min-w-0 flex-1 pt-1 break-words text-fg select-text">{n.message}</span>
             <IconButton icon="close" size={12} title="Dismiss" onClick={() => dismiss(n.id)} />
           </li>
         ))}
       </ul>
-      {notices.length > 1 && (
-        <div className="flex shrink-0 justify-end border-t border-line px-3 py-1">
-          <button type="button" className="no-drag rounded border border-control px-2 py-0.5 text-fg hover:bg-hover" onClick={() => notices.forEach((n) => dismiss(n.id))}>
-            Dismiss all
-          </button>
-        </div>
-      )}
     </div>
   );
 }

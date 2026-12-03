@@ -205,6 +205,8 @@ export const ipc = {
   /** The frontend took over a quit request (true) or cancelled it (false): disables the 3 s force-exit watchdog. */
   quitAck: (ack: boolean) => call<void>("quit_ack", { ack }),
   setMenuChecked: (id: string, checked: boolean) => call<void>("set_menu_checked", { id, checked }),
+  /** Writes the words of a menu line that only says something (Review > Agent Mode's document). */
+  setMenuLabel: (id: string, text: string) => call<void>("set_menu_label", { id, text }),
   appInfo: () => call<{ name: string; version: string; build: "debug" | "release" }>("app_info"),
 };
 
@@ -303,12 +305,25 @@ export interface BrowserFindResult {
   current: number | null;
 }
 
+export interface LinkDestination {
+  url: string;
+  /** The host that answers, as AMark's own URL parser reads it. */
+  host: string;
+  /** Why the user is asked first; null where the agent could have gone by itself. */
+  ask: string | null;
+}
+
 export const browserIpc = {
   state: () => call<BrowserNavState>("browser_state"),
   /** Slot rectangle in logical window px (CSS px x webview zoom). */
   setBounds: (x: number, y: number, width: number, height: number) => call<void>("browser_set_bounds", { x, y, width, height }),
   setVisible: (visible: boolean) => call<void>("browser_set_visible", { visible }),
-  navigate: (input: string) => call<void>("browser_navigate", { input }),
+  /** `tab`: the tab to load it in; without it the active one. */
+  navigate: (input: string, tab?: number) => call<void>("browser_navigate", { input, tab }),
+  /** Where a link written in a document leads, and whether following it needs the user's yes. */
+  linkDestination: (href: string) => call<LinkDestination>("browser_link_destination", { href }),
+  /** Follows a document's link in the active tab; the site does not become "opened by the user". */
+  followLink: (href: string, confirmed: boolean) => call<void>("browser_follow_link", { href, confirmed }),
   back: () => call<void>("browser_back"),
   forward: () => call<void>("browser_forward"),
   reload: () => call<void>("browser_reload"),
@@ -359,6 +374,8 @@ export const agentIpc = {
   image: (sessionId: string, imageId: string) => call<string>("agent_image", { sessionId, imageId }),
   readImageFile: (path: string) => call<ImageInput & { name: string }>("agent_read_image_file", { path }),
   items: (sessionId: string) => call<ChatItem[]>("agent_items", { sessionId }),
+  /** The chats in which a message of the user's carries `needle`. */
+  sessionsMentioning: (needle: string) => call<string[]>("agent_sessions_mentioning", { needle }),
   /** `model`: a model id, `"default"` to reset to the CLI default, `null` to keep the chat's model. */
   send: (sessionId: string, text: string, model: string | null, images: ImageInput[] = [], attachments: Attachment[] = []) =>
     call<void>("agent_send", { sessionId, text, model, images, attachments }),
@@ -418,6 +435,20 @@ export interface BaselineRow {
   origin_label: string | null;
   lanes: string | null;
   disk_text: string | null;
+  /** The review's numbering and decisions (`features/review/ledger.ts`). */
+  ledger?: string | null;
+}
+/** A tracked file below the folder that may wait for review (`review_pending`). */
+export interface PendingRow {
+  path: string;
+  content: string;
+  origin_kind: string;
+  origin_ref: string | null;
+  lanes: string | null;
+  disk_text: string | null;
+  ledger: string | null;
+  current: string;
+  conflict: string | null;
 }
 export interface BaselinePatch {
   content?: string;
@@ -426,6 +457,7 @@ export interface BaselinePatch {
   origin_label?: string | null;
   lanes?: string;
   disk_text?: string;
+  ledger?: string;
 }
 export interface FileChangeEvent {
   path: string;
@@ -451,9 +483,13 @@ export const reviewIpc = {
   snapshotRename: (id: number, name: string | null) => call<void>("snapshot_rename", { id, name }),
   snapshotDelete: (id: number) => call<void>("snapshot_delete", { id }),
   watchPaths: (paths: string[]) => call<void>("watch_paths", { paths }),
-  /** The reason an agent gave for one edit (`editId` is the `a:<id>` lane of the text it wrote). */
-  agentReasonSet: (path: string, editId: string, reason: string) => call<void>("agent_reason_set", { path, editId, reason }),
-  agentReasons: (path: string) => call<Array<{ id: string; reason: string }>>("agent_reasons_get", { path }),
+  /** The reason an agent gave for one edit (`editId` is the `a:<id>` lane of the text it wrote), and its turn. */
+  agentReasonSet: (path: string, editId: string, reason: string, turn?: string) => call<void>("agent_reason_set", { path, editId, reason, turn: turn ?? null }),
+  agentReasons: (path: string) => call<Array<{ id: string; reason: string; turn?: string | null }>>("agent_reasons_get", { path }),
+  /** The edits one agent turn made, in every file. */
+  turnEdits: (turn: string) => call<Array<{ path: string; id: string }>>("agent_turn_edits", { turn }),
+  /** Tracked files below `folder` that differ from their review baseline. */
+  pending: (folder: string) => call<PendingRow[]>("review_pending", { folder }),
   onFileChanged: (fn: (e: FileChangeEvent) => void): Promise<UnlistenFn> =>
     listen<FileChangeEvent>("amark://file-changed", (e) => fn(e.payload)),
 };

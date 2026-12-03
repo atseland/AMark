@@ -34,7 +34,7 @@ const { useProposals } = await import("../proposals/store");
 const { useDocuments } = await import("../../stores/documents");
 const { useChat } = await import("../chat/store");
 const { useComposer, withPrefill } = await import("../chat/composerStore");
-const { useLayout } = await import("../../stores/layout");
+const { isPanelShown } = await import("../../stores/layout");
 const { refreshDocCitations, useCitations } = await import("./store");
 const { invalidateSources, resetSources } = await import("./status");
 const { registerSourceViewer } = await import("./viewer");
@@ -93,9 +93,9 @@ describe("Sources tab", () => {
     const rows = () => all(el, "source-row");
     expect(rows().map((r) => r.dataset.label)).toEqual([A, B]);
     expect(rows()[0]!.textContent).toContain("Release notes");
-    expect(rows()[0]!.textContent).toContain("example.org · accessed 2026-12-02");
-    expect(rows()[1]!.textContent).toContain("shop.example");
-    expect(rows()[1]!.textContent).toContain("“Prices start at 10 euros a month.”");
+    expect(rows()[0]!.textContent).toContain("example.org/notes · captured");
+    expect(rows()[1]!.textContent).toContain("example.org/notes · captured");
+    expect(el.querySelector('[data-testid="sources-count"]')!.textContent).toBe("2 citations");
     expect(all(el, "cite-status").map((s) => s.dataset.status)).toEqual(["verified", "verified"]);
     expect(all(el, "source-ask-agent")).toEqual([]);
 
@@ -109,7 +109,9 @@ describe("Sources tab", () => {
     expect(mock.calls.quotes[0]).toEqual({ [SRC]: [QUOTE], [SRC2]: ["Prices start at 10 euros a month."] });
     expect(all(el, "cite-status").map((s) => s.dataset.status)).toEqual(["verified", "changed"]);
 
-    await click(one(rows()[1]!, "source-recheck"));
+    // A changed citation is captured again, which loads that one page.
+    await click(one(rows()[1]!, "source-capture-again"));
+    await wait();
     expect(mock.calls.recheck[1]).toEqual([SRC2]);
 
     useChat.setState({ activeId: "s", items: { s: [] }, statuses: { s: "running" } as never, model: "default" });
@@ -118,7 +120,7 @@ describe("Sources tab", () => {
     await wait();
     // Nothing is sent: the message waits in the box of the chat, which is shown.
     expect(h.sent).toHaveLength(0);
-    expect(useLayout.getState().chat.visible).toBe(true);
+    expect(isPanelShown("chat")).toBe(true);
     const [waiting] = useComposer.getState().incoming;
     const message = waiting!.text;
     expect(message).toContain(`[^${B}] (source ${SRC2}`);
@@ -142,7 +144,7 @@ describe("Sources tab", () => {
 
     // A newer re-check can be asked about again.
     mock.next.set(SRC2, { source_id: SRC2, status: "gone", new_source_id: null, checked_at: "2026-12-04T08:00:00Z", detail: "404", quotes: [] });
-    await click(one(rows()[1]!, "source-recheck"));
+    await click(one(rows()[1]!, "source-capture-again"));
     await wait();
     expect((one(rows()[1]!, "source-ask-agent") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -235,8 +237,7 @@ describe("captured pages in the Sources tab", () => {
     useDocuments.setState({ docs: [{ ...doc, text: "# T\n", savedText: "# T\n" }], activeId: "d" });
     const host = await render(<SourcesTab />);
     expect(host.textContent).toContain("No citations in this document");
-    expect(host.textContent).toContain("Captured pages (2)");
-    expect(all(host, "captured-pages")[0]!.querySelectorAll("li")).toHaveLength(0);
+    expect(host.textContent).toContain("Captured pages, not cited (2)");
     await act(async () => useCapture.getState().showInSources(SRC));
     await wait();
     const row = host.querySelector<HTMLButtonElement>(`[data-source="${SRC}"]`)!;
@@ -244,8 +245,8 @@ describe("captured pages in the Sources tab", () => {
     expect(row.textContent).toContain("by the agent");
     expect(row.getAttribute("aria-current")).toBe("true");
     expect(document.activeElement).toBe(row);
-    expect(useLayout.getState().drawerTab).toBe("sources");
-    await click(row);
+    expect(isPanelShown("sources")).toBe(true);
+    await click(row.querySelector<HTMLElement>('[data-testid="captured-view"]')!);
     expect(opened).toEqual([{ sourceId: SRC }]);
     useCapture.setState({ revealed: null });
   });

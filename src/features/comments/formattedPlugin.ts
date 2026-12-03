@@ -21,6 +21,7 @@ import {
 } from "./markers";
 import { useComments, type CommentBackend } from "./store";
 import { scrollMotion } from "../../lib/motion";
+import { drawn, repaintTags, subscribeDrawn, tagButton } from "../review/decor";
 
 const MARKER_ONLY = new RegExp(`^(?:${COMMENT_TOKEN})$`);
 
@@ -48,8 +49,11 @@ function build(doc: PmNode, docId: string): DecorationSet {
   const comments = pmComments(doc);
   if (!comments.length) return DecorationSet.empty;
   const focused = useComments.getState().focused[docId];
+  const view = drawn(docId);
   const decos: Decoration[] = [];
   for (const c of comments) {
+    const item = view.items.find((i) => i.kind === "comment" && i.comment.id === c.id);
+    if (item) decos.push(Decoration.widget(c.anchorTo, () => tagButton(docId, item, view.selected === item.id), { side: -1, key: `tag-${item.tag}`, marks: [], stopEvent: () => true, ignoreSelection: true }));
     for (const t of c.tokens) decos.push(Decoration.node(t.from, t.to, { class: "am-marker" }));
     if (c.anchorTo > c.anchorFrom) {
       decos.push(
@@ -87,10 +91,23 @@ export function commentsFormattedPlugin(docId: string) {
           },
         },
         view: (view: EditorView) => {
-          const off = useComments.subscribe((s, p) => {
-            if (s.focused[docId] !== p.focused[docId]) queueMicrotask(() => view.dispatch(view.state.tr.setMeta(commentsKey, true)));
+          const redraw = () =>
+            queueMicrotask(() => {
+              if (view.isDestroyed) return;
+              view.dispatch(view.state.tr.setMeta(commentsKey, true));
+              repaintTags(view.dom, docId);
+            });
+          const offFocus = useComments.subscribe((s, p) => {
+            if (s.focused[docId] !== p.focused[docId]) redraw();
           });
-          return { destroy: off };
+          const offDrawn = subscribeDrawn(docId, redraw);
+          if (drawn(docId).items.length) redraw();
+          return {
+            destroy: () => {
+              offFocus();
+              offDrawn();
+            },
+          };
         },
       }),
   );

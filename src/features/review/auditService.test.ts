@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => {
   const baselines = new Map<string, Record<string, unknown>>();
   const state = { value: null as null | Record<string, unknown> };
-  const calls = { markReviewed: 0, expected: [] as string[], rejectCommit: [] as Array<{ text: string; reason: string | null; head?: string; diskHash?: string }>, failCommit: null as string | null, head: "h3" };
+  const calls = {
+    markReviewed: 0,
+    expected: [] as string[],
+    rejectCommit: [] as Array<{ text: string; reason: string | null; head?: string; diskHash?: string }>,
+    failCommit: null as string | null,
+    head: "h3",
+    during: null as null | (() => void),
+  };
   return {
     baselines,
     state,
@@ -13,6 +20,8 @@ const mock = vi.hoisted(() => {
       userName: async () => "Tester",
       baselineGet: async (p: string) => baselines.get(p) ?? null,
       baselineSet: async (p: string, patch: Record<string, unknown>) => {
+        // As the backend: a patch without the text starts no review.
+        if (!baselines.has(p) && patch.content === undefined) return "doc-id";
         baselines.set(p, { ...(baselines.get(p) ?? { origin_kind: "file", origin_ref: null, origin_label: null }), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
         return "doc-id";
       },
@@ -46,6 +55,9 @@ const mock = vi.hoisted(() => {
         return calls.head;
       },
       rejectCommit: async (_p: string, text: string, reason: string | null, head: string, diskHash: string) => {
+        // What happens in the app while the commit is on its way (the user goes on typing).
+        calls.during?.();
+        await new Promise((r) => setTimeout(r, 5));
         if (calls.failCommit) throw { kind: "invalid", message: calls.failCommit };
         calls.rejectCommit.push({ text, reason, head, diskHash });
         return { hash: "h4", short: "h4h4h4h", message: "Rejected in AMark" };
@@ -64,11 +76,13 @@ import { markReviewed, refreshAudit, rejectAudit } from "./auditService";
 import { accept, reject, setRejectReason, useRejectReason } from "./decide";
 import { REVIEW_REFRESHED, restoreBaseline, reviewMoment } from "./service";
 import { useUndo } from "./undo";
+import { withOrigin } from "./origin";
 import { handleReviewKey } from "./shortcuts";
 import { focusChange } from "./service";
 import { useUi } from "../../stores/ui";
 import { command, parseCombo } from "../../app/keymap";
 import { getReview } from "./store";
+import { syncSession, tagFor } from "./session";
 import { useFolder } from "../../stores/folder";
 
 const PATH = "/x/a.md";
@@ -115,6 +129,7 @@ beforeEach(async () => {
   useUi.setState({ notices: [] } as never);
   mock.calls.rejectCommit.length = 0;
   mock.calls.failCommit = null;
+  mock.calls.during = null;
   useDocuments.setState({ docs: [], activeId: null });
   await startReview();
 });
@@ -236,6 +251,28 @@ describe("audit mode in the review service", () => {
     const out = await rejectAudit("d1", "all", "");
     expect(out.count).toBe(2);
     expect(mock.calls.rejectCommit[0]!.text).toBe(REVIEWED);
+  });
+
+  it("2. Reject all commits only what its confirmation showed, with the typed reason in the commit", async () => {
+    await open(T2);
+    // The confirmation showed one change; the other arrived after it opened.
+    const shown = [getReview("d1")!.changes[0]!.id];
+    setRejectReason("d1", "not my wording");
+    await reject("d1", "all", shown);
+    expect(mock.calls.rejectCommit).toHaveLength(1);
+    expect(mock.calls.rejectCommit[0]!.text).toBe(T2.replace("Alpha ONE.", "Alpha one."));
+    expect(mock.calls.rejectCommit[0]!.reason).toBe("not my wording");
+    expect(doc().text).toBe(T2.replace("Alpha ONE.", "Alpha one."));
+    expect(getReview("d1")!.changes.map((c) => c.newText)).toEqual([expect.stringContaining("THREE")]);
+  });
+
+  it("2. an uncommitted audit Reject all reverts only what was shown", async () => {
+    await open(T2 + "\nLocal edit.\n");
+    const shown = getReview("d1")!.changes.filter((c) => !c.newText.includes("Local")).map((c) => c.id);
+    expect(shown).toHaveLength(2);
+    await reject("d1", "all", shown);
+    expect(mock.calls.rejectCommit).toEqual([]);
+    expect(doc().text).toBe(REVIEWED + "\nLocal edit.\n");
   });
 
   it("falls back to the uncommitted revert and says why when the file differs from HEAD", async () => {
@@ -435,5 +472,76 @@ describe("data safety (M7 F5)", () => {
     expect(() => restoreBaseline("d1", was)).toThrow(/reviewed mark moved/);
     expect(getReview("d1")!.baseline).toBe(baseline);
     expect(getReview("d1")!.audit?.reviewed).toBe("h3");
+  });
+});
+
+describe("M9 fixes from phase 6, round 2, C10: an audit rejection decides a footnote whole", () => {
+  const TN = REVIEWED.replace("Alpha one.", "Alpha one.[^n]") + "\n[^n]: A note.\n";
+  const withNote = () => {
+    mock.state.value = gitState({
+      head_text: TN,
+      total_commits: 1,
+      commits: [{ hash: "h3", short: "h3h3h3h", author: "Bob", coauthors: [], date: "2026-01-02", subject: "cite", text: TN }],
+    });
+  };
+
+  it("commits the revert of the reference and its definition, and counts both", async () => {
+    withNote();
+    await open(TN);
+    const ref = getReview("d1")!.changes.find((c) => c.newText === "[^n]")!;
+    expect(ref).toBeDefined();
+    const out = await rejectAudit("d1", ref.id, "");
+    expect(out.committed).toBe("h4h4h4h");
+    expect(mock.calls.rejectCommit[0]!.text).toBe(REVIEWED);
+    expect(out.count).toBe(2);
+    expect(doc().text).toBe(REVIEWED);
+  });
+
+  it("the notice names the other half it took along (round 3, item 14)", async () => {
+    withNote();
+    await open(TN);
+    const ref = getReview("d1")!.changes.find((c) => c.newText === "[^n]")!;
+    const def = getReview("d1")!.changes.find((c) => c.id !== ref.id)!;
+    syncSession("d1");
+    const [refTag, defTag] = [tagFor("d1", ref.id), tagFor("d1", def.id)];
+    expect(refTag && defTag).toBeTruthy();
+    await reject("d1", ref.id);
+    expect(useUi.getState().notices.at(-1)?.message).toBe(`Rejected ${refTag} with ${defTag} (the other half of its footnote) and committed it (h4h4h4h).`);
+  });
+
+  it("the uncommitted fallback takes both and counts both", async () => {
+    withNote();
+    await open(TN.replace("Beta two.", "Beta two. Local edit."));
+    const ref = getReview("d1")!.changes.find((c) => c.newText === "[^n]")!;
+    const out = await rejectAudit("d1", ref.id, "");
+    expect(out.committed).toBeNull();
+    expect(out.count).toBe(2);
+    expect(doc().text).toBe(REVIEWED.replace("Beta two.", "Beta two. Local edit."));
+  });
+});
+
+describe("M9 fixes from phase 6, round 3, 6: the fallback after a refused commit rejects only what was picked", () => {
+  it("Reject all: text typed while the commit was on its way stays, and the count is what was rejected", async () => {
+    await open(T2);
+    const n = getReview("d1")!.changes.length;
+    expect(n).toBeGreaterThan(0);
+    mock.calls.failCommit = "the file has staged changes";
+    mock.calls.during = () => withOrigin("app", () => useDocuments.getState().setText("d1", doc().text + "\nTyped meanwhile.\n"));
+    const out = await rejectAudit("d1", "all", "");
+    expect(out.committed).toBeNull();
+    expect(out.count).toBe(n);
+    expect(doc().text).toBe(REVIEWED + "\nTyped meanwhile.\n");
+  });
+
+  it("one change: a change edited meanwhile is not rejected, and the outcome says nothing was", async () => {
+    await open(T2);
+    const first = getReview("d1")!.changes[0]!;
+    mock.calls.failCommit = "the file has staged changes";
+    const edited = first.newText.slice(0, -1) + "Z";
+    mock.calls.during = () => withOrigin("app", () => useDocuments.getState().setText("d1", doc().text.replace(first.newText, edited)));
+    const out = await rejectAudit("d1", first.id, "");
+    expect(out.count).toBe(0);
+    expect(out.why).toMatch(/nothing was rejected/);
+    expect(doc().text).toContain(edited);
   });
 });

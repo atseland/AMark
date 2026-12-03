@@ -10,12 +10,13 @@ import { useDocuments, type Doc } from "../../stores/documents";
 import { useUi } from "../../stores/ui";
 import { modeOf, scheduleAuditSummary, usePolicy } from "../policy/store";
 import { auditIpc } from "../policy/ipc";
-import { applyThroughEditor } from "./apply";
 import { auditInfoFrom, commitRejectBlocker, replayLanes, shortHash } from "./audit";
-import { rejectInCurrent, rejectMany } from "./changes";
+import { rejectMany } from "./changes";
+import { checkSeen, decisionSet } from "./footnotes";
 import { applyTextChange, isCommitLane, type Lanes } from "./lanes";
 import { merge3 } from "./merge3";
-import { auditProblemOf, headMovedUnderReview, movePointerToHead, onFileChanged, persistBaseline, pointerMoved, recompute, rejectAll, rejectChange } from "./service";
+import { applyRejection, auditProblemOf, noteLeftBehind, headMovedUnderReview, movePointerToHead, onFileChanged, persistBaseline, pointerMoved, recompute, rejectExact } from "./service";
+import { noteDecided } from "./session";
 import { getReview, patchReview, useReview, type DocReview } from "./store";
 
 const doc = (docId: string): Doc | undefined => useDocuments.getState().docs.find((d) => d.id === docId);
@@ -115,36 +116,48 @@ export interface RejectOutcome {
  * text is written and committed alone as `Rejected in AMark: <reason>`; in every other case it is the
  * ordinary uncommitted revert in the editor, and `why` says what prevented the commit.
  */
-export async function rejectAudit(docId: string, target: string | "all", reason: string): Promise<RejectOutcome> {
+export async function rejectAudit(docId: string, target: string | "all" | readonly string[], reason: string, seen?: readonly string[]): Promise<RejectOutcome> {
   flushEditors(docId);
   recompute(docId);
   const r = getReview(docId);
   const d = doc(docId);
   if (!r?.loaded || !d) throw new Error("This document is not tracked for review yet.");
-  const picked = target === "all" ? r.changes : r.changes.filter((c) => c.id === target);
-  if (picked.length === 0) throw new Error(target === "all" ? "Nothing to reject." : `Change ${target} is not in the current list: the changes moved. Look at the list again.`);
+  // A list: the changes a confirmation showed (already resolved to the current ids); every one must still be there.
+  const many = typeof target !== "string";
+  const chosen = target === "all" ? r.changes : many ? r.changes.filter((c) => target.includes(c.id)) : r.changes.filter((c) => c.id === target);
+  if (many && chosen.length !== target.length) throw new Error("The changes moved while you were deciding. Nothing was rejected. Look at the list again.");
+  if (chosen.length === 0) throw new Error(target === "all" ? "Nothing to reject." : `Change ${String(target)} is not in the current list: the changes moved. Look at the list again.`);
+  // The whole decision, once: what was chosen and the other halves of its footnotes. The commit, the
+  // fallback, the ledger and the count all use this set, and it must be the set that was shown.
+  const picked = decisionSet(r.changes, chosen);
+  checkSeen(picked, seen);
+  noteLeftBehind("reject", docId, picked);
   // Nothing left to review once this is decided: the mark moves, as when the last change is accepted (N2-04).
   const settle = async () => {
     const now = getReview(docId);
     if (now?.audit && now.changes.length === 0) await movePointerToHead(docId);
   };
+  // The editor-only revert, also after the commit was refused (an await later): exactly the picked
+  // set, each change as it was picked; never what was typed meanwhile (round 3, item 6). The count
+  // is what was rejected.
   const uncommitted = async (why: string): Promise<RejectOutcome> => {
-    if (target === "all") rejectAll(docId);
-    else rejectChange(docId, target);
+    const count = rejectExact(docId, picked, r.changes);
+    if (count === 0) return { committed: null, why: `${why}; and the changes changed meanwhile, so nothing was rejected. Look at the list again`, count: 0 };
     await settle();
-    return { committed: null, why, count: picked.length };
+    return { committed: null, why, count };
   };
   const blocker = r.audit ? commitRejectBlocker(r.audit, d.text, d.savedText) : "this file is not in audit mode";
   if (blocker) return uncommitted(blocker);
   const before = d.text;
-  const next = target === "all" ? rejectMany(before, picked) : rejectInCurrent(before, picked[0]!);
+  const next = rejectMany(before, picked);
   try {
     const res = await auditIpc.rejectCommit(r.path, next, reason, r.audit!.head, contentHash(d.savedText));
+    noteDecided(docId, picked.map((c) => c.id));
     // The file now holds `next` and the commit has it: move the editor to it (keeping what was typed meanwhile).
     const now = doc(docId);
     if (now && now.text === before) {
       setSavedText(docId, next);
-      applyThroughEditor(docId, next, "base");
+      applyRejection(docId, picked);
     } else {
       await onFileChanged({ path: r.path, kind: "modified", content: next });
     }

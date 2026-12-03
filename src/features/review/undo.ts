@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import { errorMessage } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
+import { READING_VERSION, viewingVersion } from "../versions/store";
 
 export interface UndoOffer {
   id: number;
@@ -16,6 +17,12 @@ export interface UndoOffer {
 }
 
 export const useUndo = create<{ byDoc: Record<string, UndoOffer[]> }>(() => ({ byDoc: {} }));
+
+/**
+ * How many review bars show the last action with its Undo right now. While none does (no review,
+ * a narrow bar, only proposals, an old version, focus mode), the toast holds it instead.
+ */
+export const useUndoInBar = create<{ n: number }>(() => ({ n: 0 }));
 
 export const MAX_OFFERS = 20;
 /** Said in the bar, so that nobody has to guess how long Undo lasts. */
@@ -52,6 +59,8 @@ export function topUndo(docId: string): UndoOffer | undefined {
 export function runUndo(docId: string): void {
   const offer = topUndo(docId);
   if (!offer) return;
+  // An Undo writes into the live text, which an old version hides while it is read: the offer stays for later.
+  if (viewingVersion(docId)) return useUi.getState().notify(READING_VERSION, "error");
   dismissUndo(docId, offer.id);
   try {
     offer.undo();

@@ -24,7 +24,7 @@ interface CaptureState {
   captured: Record<number, Captured>;
   busy: Record<number, boolean>;
   notice: CaptureNotice | null;
-  /** The capture the user asked to see in the Sources tab; `seq` tells a second ask apart. */
+  /** The capture the user asked to see in the Sources pane; `seq` tells a second ask apart. */
   revealed: { sourceId: string; seq: number } | null;
   showInSources: (sourceId: string) => void;
   capture: (tab: number) => Promise<void>;
@@ -52,9 +52,7 @@ export const useCapture = create<CaptureState>((set, get) => ({
   revealed: null,
 
   showInSources: (sourceId) => {
-    const layout = useLayout.getState();
-    layout.setDrawerTab("sources");
-    layout.setVisible("drawer", true);
+    useLayout.getState().setVisible("sources", true);
     set((s) => ({ revealed: { sourceId, seq: (s.revealed?.seq ?? 0) + 1 } }));
   },
 

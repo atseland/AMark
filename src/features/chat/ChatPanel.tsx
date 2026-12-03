@@ -9,35 +9,61 @@ import { CliBanner } from "./CliBanner";
 import { canRetry, folderName, newChatOffer } from "./compose";
 import { Composer } from "./Composer";
 import { renderItems } from "./ItemViews";
-import { usageLine } from "./itemState";
+import { answeredBy } from "./itemState";
 import { Permissions } from "./Permissions";
+import { RequestStub } from "./RequestCards";
+import { cardOnScreen, showRequest } from "./requests";
 import { SessionList } from "./SessionList";
 import { useChat } from "./store";
 import type { Permission } from "./types";
 
-/** The folder the shown chat works in (the one the next new chat would get when there is none), and what the chat has used. */
+/** "/Users/ann/acme/specs" as "~/acme/specs". */
+export const homeRelative = (path: string): string => path.replace(/^\/(Users|home)\/[^/]+/, "~");
+
+/** The folder the shown chat works in (the one the next new chat would get when there is none). */
 function FolderLine() {
   const row = useChat((s) => s.sessions.find((x) => x.id === s.activeId));
   const folder = useFolder((s) => s.folder);
   const path = row?.cwd ?? folder;
-  const usage = usageLine(row);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-line px-3 py-1 text-[11.5px] text-faint">
-      <span className="flex min-w-0 items-center gap-1.5" title={path ?? "Your home folder"} data-testid="chat-cwd">
-        <Icon name="folder" size={12} className="shrink-0" />
-        <span className="truncate">{path ? folderName(path) : "Home"}</span>
-      </span>
-      {usage && (
-        <span className="min-w-0 truncate" data-testid="chat-usage" title={`${usage}\nTokens read and written in the last turn, and what this chat has cost so far`}>
-          {usage}
-        </span>
-      )}
+    <div className="truncate border-b border-line bg-app px-2.5 py-1.5 text-[12px] text-faint" title={path ?? "Your home folder"} data-testid="chat-cwd">
+      This chat works in <span className="font-mono">{path ? homeRelative(path) : "~"}</span>
     </div>
   );
 }
 
+/** The model of the next message, with the agent it belongs to. */
+function ModelPicker() {
+  const agent = useChat(activeAgent);
+  const model = useChat((s) => s.model);
+  const setModel = useChat((s) => s.setModel);
+  const busy = useChat((s) => Boolean(s.activeId) && (s.statuses[s.activeId!] ?? "idle") !== "idle");
+  // Which model "Default" turned out to be: in this chat, else in the last chat that used it.
+  const resolved = useChat((s) => {
+    const own = s.sessions.find((x) => x.id === s.activeId);
+    return own?.model ? "" : answeredBy(own) || answeredBy(s.sessions.find((x) => !x.model && x.lastUsage));
+  });
+  return (
+    <select
+      value={model}
+      onChange={(e) => setModel(e.target.value)}
+      disabled={busy}
+      title={model === "default" && resolved ? `Model: ${agent.product}'s default, ${resolved} answered last` : "Model"}
+      aria-label="Model"
+      data-testid="chat-model"
+      className="am-btn max-w-[11rem] min-w-0 !shrink !justify-start"
+    >
+      {agent.models.map((m) => (
+        <option key={m.id} value={m.id}>
+          {agent.name} · {m.id === "default" ? "default model" : m.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** After another folder is opened, the chat keeps working where it was: offer one for the new folder. */
-function NewFolderOffer() {
+export function NewFolderOffer() {
   const row = useChat((s) => s.sessions.find((x) => x.id === s.activeId));
   const newChat = useChat((s) => s.newChat);
   const folder = useFolder((s) => s.folder);
@@ -63,18 +89,18 @@ function NewFolderOffer() {
 }
 
 /** Another chat waits for an answer: say so where this one is shown. */
-function WaitingElsewhere() {
+export function WaitingElsewhere() {
   const other = useChat((s) => s.sessions.find((x) => x.id !== s.activeId && (s.pending[x.id]?.length ?? 0) > 0));
-  const select = useChat((s) => s.select);
+  const first = useChat((s) => (other ? s.pending[other.id]?.[0] : undefined));
   if (!other) return null;
   return (
     <button
       type="button"
       data-testid="chat-waiting-elsewhere"
-      onClick={() => void select(other.id)}
-      className="flex min-h-7 items-center gap-1.5 border-b border-warning bg-warning/10 px-3 py-1 text-left text-[12px] text-warning hover:bg-warning/20"
+      onClick={() => void showRequest(first)}
+      className="am-request !flex-row items-center !gap-1.5 !rounded-none !border-x-0 !py-1 text-left text-[12px]"
     >
-      <Icon name="alert" size={12} className="shrink-0" />
+      <Icon name="hourglass" size={14} className="shrink-0" />
       <span className="min-w-0 flex-1 truncate">
         <span className="font-medium">Waiting for you</span> in “{other.title || "New chat"}”
       </span>
@@ -115,9 +141,23 @@ function Messages() {
     return () => ro.disconnect();
   }, [filled]);
 
+  // "Retry" stands on the error the last message ended in; without one, under the transcript.
+  const offered = canRetry(items ?? [], status);
+  const failed = offered ? [...(items ?? [])].reverse().find((i) => i.kind === "error" || i.kind === "user") : undefined;
+  const failedId = failed?.kind === "error" ? failed.id : undefined;
   const rendered = useMemo(
-    () => renderItems(items ?? [], { sessionId: activeId ?? "", agent, respond, live: new Set(permissions.map((p) => p.id)), revoke: (id) => activeId && revoke(activeId, id) }),
-    [items, permissions, respond, revoke, activeId, agent],
+    () =>
+      renderItems(items ?? [], {
+        sessionId: activeId ?? "",
+        agent,
+        respond,
+        live: new Set(permissions.map((p) => p.id)),
+        revoke: (id) => activeId && revoke(activeId, id),
+        // The card stands by what it is about (`placement.ts`); here is the way to it.
+        waiting: (item) => <RequestStub item={item} />,
+        retry: failedId === undefined ? undefined : { id: failedId, run: () => void retry() },
+      }),
+    [items, permissions, respond, revoke, retry, activeId, agent, failedId],
   );
 
   if (!items || items.length === 0) {
@@ -131,6 +171,8 @@ function Messages() {
   return (
     <div
       ref={box}
+      role="log"
+      aria-label="Chat transcript"
       className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-[13px] leading-relaxed"
       onScroll={(e) => {
         const el = e.currentTarget;
@@ -142,20 +184,26 @@ function Messages() {
     >
       {rendered}
       {status !== "idle" && lastIsUser && <div className="text-faint">…</div>}
-      {canRetry(items, status) && (
+      {offered && failedId === undefined && (
         <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => void retry()}
-            title="Send your last message again"
-            data-testid="chat-retry"
-            className="flex min-h-6 items-center gap-1.5 rounded border border-control px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg"
-          >
+          <button type="button" onClick={() => void retry()} title="Send your last message again" data-testid="chat-retry" className="am-btn">
             <Icon name="refresh" size={12} />
             Retry
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Said politely while the agent works; the transcript above is the log. */
+function Working() {
+  const status = useChat((s) => (s.activeId ? (s.statuses[s.activeId] ?? "idle") : "idle"));
+  const waiting = useChat((s) => Boolean(s.activeId) && (s.pending[s.activeId!]?.length ?? 0) > 0);
+  const word = status === "idle" ? "" : status === "starting" ? "Starting…" : waiting ? "Waiting for your answer" : "Working…";
+  return (
+    <div role="status" aria-live="polite" className="shrink-0 px-3 pb-1 text-[12px] text-faint empty:sr-only" data-testid="chat-working">
+      {word}
     </div>
   );
 }
@@ -194,51 +242,61 @@ export function NewChatButton({ planned = SHOW_PLANNED, onOpen }: { planned?: bo
   );
 }
 
-export function ChatPanel() {
-  const [listOpen, setListOpen] = useState(false);
-  const title = useRef<HTMLButtonElement>(null);
-  const row = useChat((s) => s.sessions.find((x) => x.id === s.activeId));
+/**
+ * Escape anywhere in the chat (the pane or the agent line), unless a card, a list or a field took
+ * it. While a card waits it is a "no" to that card (the oldest one), wherever the keyboard is:
+ * someone who presses Esc to decline one request must not stop the whole turn and lose the other
+ * cards with it. Stopping the agent is the Esc after that, or the Stop button.
+ */
+export function useChatEscape(): (e: KeyboardEvent) => void {
   const busy = useChat((s) => Boolean(s.activeId) && (s.statuses[s.activeId!] ?? "idle") !== "idle");
   const interrupt = useChat((s) => s.interrupt);
   const respond = useChat((s) => s.respond);
-  const ready = useChat((s) => s.ready);
-
-  // Escape anywhere in the chat, unless a card, a list or a field took it. While a card waits it
-  // is a "no" to that card (the oldest one), wherever the keyboard is: someone who presses Esc to
-  // decline one request must not stop the whole turn and lose the other cards with it. Stopping
-  // the agent is the Esc after that, or the Stop button.
-  const onKeyDown = (e: KeyboardEvent) => {
+  return (e: KeyboardEvent) => {
     if (!busy || e.defaultPrevented || e.nativeEvent.isComposing || e.repeat || !matches(e, "chat_stop")) return;
     e.preventDefault();
     const act = escapeIn(useChat.getState());
     if (act === "stop") interrupt();
-    else if (act) respond(act.deny, "deny");
+    else if (cardOnScreen(act.deny)) respond(act.deny, "deny");
+    // A request nobody can see is not answered: the first Escape brings it into sight.
+    else void showRequest(act.deny);
   };
+}
+
+export function ChatPanel() {
+  const [listOpen, setListOpen] = useState(false);
+  const title = useRef<HTMLButtonElement>(null);
+  const row = useChat((s) => s.sessions.find((x) => x.id === s.activeId));
+  const ready = useChat((s) => s.ready);
+  const onKeyDown = useChatEscape();
 
   return (
-    <section className="relative flex h-full flex-col bg-panel" aria-label="Agent chat" data-testid="chat-panel" onKeyDown={onKeyDown}>
-      <div data-tauri-drag-region className="bar gap-1 pr-2 pl-3">
+    <section className="relative flex h-full flex-col bg-app" aria-label="Agent chat" data-testid="chat-panel" onKeyDown={onKeyDown}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-2.5 py-1.5">
         <button
           ref={title}
           type="button"
           onClick={() => setListOpen((o) => !o)}
           aria-haspopup="dialog"
           aria-expanded={listOpen}
-          className="no-drag flex h-7 min-w-0 flex-1 items-center gap-1 rounded px-1.5 text-left text-[13px] font-medium hover:bg-hover"
+          className="am-btn no-drag max-w-[11rem] min-w-0 !shrink !justify-start"
           title="Chats"
           data-testid="chat-title"
         >
           <span className="truncate">{row?.title || "New chat"}</span>
-          <Icon name="chevron" size={11} className={`shrink-0 text-faint transition-transform ${listOpen ? "-rotate-90" : "rotate-90"}`} />
+          <Icon name="chevronDown" size={12} className="shrink-0" />
         </button>
-        <Permissions />
         <NewChatButton onOpen={() => setListOpen(false)} />
+        <span className="flex-1" />
+        <ModelPicker />
+        <Permissions />
       </div>
       <FolderLine />
       <WaitingElsewhere />
       {listOpen && <SessionList anchor={title} onClose={() => setListOpen(false)} />}
       <CliBanner />
       {ready ? <Messages /> : <div className="flex-1" />}
+      <Working />
       <NewFolderOffer />
       <Composer />
     </section>

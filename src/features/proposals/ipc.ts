@@ -35,6 +35,8 @@ export interface Proposal {
   decided: string | null;
   decision_reason: string | null;
   resubmit: boolean;
+  /** The agent turn that proposed it, when it came from a chat of AMark's own. */
+  turn?: string | null;
 }
 
 export type ApprovalState = "approved" | "unapproved" | "missing" | "unknown";

@@ -40,12 +40,12 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(LogicalPosition::new(16.0, 20.0))
         // WKWebView suspends JS of a hidden, occluded or screen-locked window after ~20 s. AMark's
         // timers (autosave debounce, watcher merges) and the agent's UI-bridge tools must keep
         // running while the user is away, so the main webview is never throttled.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .visible(false)
+        .focused(!background())
         // The app's own page is the only thing this webview ever shows: it has the IPC permissions.
         // Called for sub-frames too, so nothing in a document can frame a web page either.
         .on_navigation(move |u| main_may_load(u, dev_url.as_ref()))
@@ -69,7 +69,12 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     if chrome.get("fullscreen").and_then(Value::as_bool).unwrap_or(false) {
         let _ = window.set_fullscreen(true);
     }
-    let _ = window.show();
+    if background() {
+        show_behind(&window.as_ref().window());
+    } else {
+        let _ = window.show();
+    }
+    place_traffic_lights(&window.as_ref().window());
     watch_geometry(&window);
 
     // Verification hooks (a screenshot, a script evaluated in the app's webview): debug builds only.
@@ -84,6 +89,97 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     }
     Ok(())
 }
+
+/// The height of the title bar the page draws (`--titlebar-h` in `src/index.css`), and where the
+/// first traffic light starts in it.
+const TITLE_BAR_HEIGHT: f64 = 44.0;
+const TRAFFIC_LIGHTS_LEFT: f64 = 16.0;
+
+/// `AMARK_BACKGROUND=1` (debug builds only): a verification run that never takes the user's
+/// keyboard or covers their work. The app cannot become active (no Dock icon, no ⌘-Tab), its
+/// window is ordered behind every other window, and nothing in the app brings it forward.
+/// Drive it with `AMARK_EVAL` / `AMARK_BROWSER_SCRIPT` (in-app events, no OS input) and take
+/// pictures with `save_main_png` / `save_png`, or `screencapture -l <window id>`.
+pub fn background() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("AMARK_BACKGROUND").is_some()
+}
+
+/// Bring the main window forward for the user (a file opened from Finder, a second launch).
+/// Not in a background run.
+pub fn bring_forward(w: &tauri::Window) {
+    if background() {
+        return;
+    }
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// In a background run: show the window behind all others, without making it key.
+#[cfg(target_os = "macos")]
+fn show_behind(window: &tauri::Window) {
+    use objc2_app_kit::NSWindow;
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = w.ns_window() else { return };
+        if pointer.is_null() {
+            return;
+        }
+        // SAFETY: the `NSWindow` of a window that is alive, used on the main thread.
+        unsafe {
+            let ns: &NSWindow = &*(pointer as *const NSWindow);
+            ns.orderBack(None);
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_behind(window: &tauri::Window) {
+    let _ = window.show();
+}
+
+/// Centres the traffic lights in the page's title bar. AppKit centres them in its own, lower one, and
+/// Tauri's `traffic_light_position` does nothing for a window built with child webviews (wry applies
+/// it only to a window's own webview). AppKit lays them out again when the window changes, so this is
+/// repeated then.
+#[cfg(target_os = "macos")]
+pub fn place_traffic_lights(window: &tauri::Window) {
+    use objc2_app_kit::{NSWindow, NSWindowButton};
+
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        // In full screen macOS keeps them in a bar of its own that slides down.
+        if w.is_fullscreen().unwrap_or(false) {
+            return;
+        }
+        let Ok(pointer) = w.ns_window() else { return };
+        if pointer.is_null() {
+            return;
+        }
+        // SAFETY: the `NSWindow` of a window that is alive, used on the main thread.
+        unsafe {
+            let ns: &NSWindow = &*(pointer as *const NSWindow);
+            let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton].map(|kind| ns.standardWindowButton(kind));
+            let [Some(close), Some(miniaturize), zoom] = buttons else { return };
+            // Only the buttons move, measured from the top of their own bar: AppKit puts that bar back
+            // to its height whenever it likes (a child webview added is enough), and a position given
+            // this way is right whatever that height is.
+            let Some(bar) = close.superview() else { return };
+            let step = miniaturize.frame().origin.x - close.frame().origin.x;
+            let height = bar.frame().size.height;
+            for (i, button) in [Some(close), Some(miniaturize), zoom].into_iter().flatten().enumerate() {
+                let size = button.frame().size.height;
+                let mut origin = button.frame().origin;
+                origin.x = TRAFFIC_LIGHTS_LEFT + i as f64 * step;
+                origin.y = height - TITLE_BAR_HEIGHT / 2.0 - size / 2.0;
+                button.setFrameOrigin(origin);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn place_traffic_lights(_window: &tauri::Window) {}
 
 /// May the app's own webview (any frame of it) load `u`? Only the app's page: `tauri://localhost`
 /// (and the dev server in `tauri dev`), plus the empty documents a frame starts with.
@@ -136,7 +232,9 @@ fn watch_geometry(window: &WebviewWindow) {
     let counter = Arc::new(AtomicU64::new(0));
     let w = window.clone();
     window.on_window_event(move |event| match event {
+        WindowEvent::Focused(_) | WindowEvent::ThemeChanged(_) => place_traffic_lights(&w.as_ref().window()),
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            place_traffic_lights(&w.as_ref().window());
             let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
             let (c, w) = (counter.clone(), w.clone());
             std::thread::spawn(move || {
@@ -217,6 +315,8 @@ enum Entry {
     Item(&'static str, &'static str),
     /// An item with a check mark; the frontend keeps it in step (`set_menu_checked`).
     Check(&'static str, &'static str),
+    /// A line that only says something (never enabled); the frontend writes its words (`set_menu_label`).
+    Label(&'static str, &'static str),
     Native(Native),
     Separator,
     Sub(&'static str, &'static [Entry]),
@@ -284,6 +384,7 @@ const MENUS: &[MenuSpec] = &[
             item("open_file", "Open File…"),
             item("open_folder", "Open Folder…"),
             Entry::Recents,
+            item("chat_new", "New Agent Chat"),
             Entry::Separator,
             item("save", "Save"),
             item("close_tab", "Close Tab"),
@@ -309,6 +410,9 @@ const MENUS: &[MenuSpec] = &[
             item("find_next", "Find Next"),
             item("find_prev", "Find Previous"),
             item("search_folder", "Search in Folder…"),
+            Entry::Separator,
+            item("select_next_occurrence", "Select Next Occurrence"),
+            item("select_all_occurrences", "Select All Occurrences"),
         ],
     },
     MenuSpec {
@@ -338,8 +442,13 @@ const MENUS: &[MenuSpec] = &[
             item("code_block", "Code Block"),
             Entry::Separator,
             item("insert_link", "Link…"),
+            item("follow_link", "Follow Link"),
             item("insert_image", "Image…"),
             item("comment_new", "Comment"),
+            item("cite", "Cite…"),
+            Entry::Separator,
+            item("selection_menu", "Selection Menu"),
+            item("ask_agent", "Ask Agent About Selection"),
         ],
     },
     MenuSpec {
@@ -349,13 +458,19 @@ const MENUS: &[MenuSpec] = &[
             item("toggle_view", "Switch Formatted / Source"),
             Entry::Separator,
             check("toggle_sidebar", "Sidebar"),
-            check("toggle_drawer", "Versions, Review and Sources"),
+            check("toggle_margin", "Margin"),
             check("toggle_browser", "Browser"),
             check("toggle_chat", "Agent Chat"),
+            check("toggle_sources", "Sources"),
+            Entry::Separator,
+            item("show_files", "Files"),
+            item("show_outline", "Outline"),
+            item("show_versions", "Versions"),
             Entry::Separator,
             item("focus_address", "Focus Browser Address Bar"),
-            item("next_panel", "Focus Next Panel"),
-            item("prev_panel", "Focus Previous Panel"),
+            item("focus_page", "Focus Web Page"),
+            item("next_panel", "Focus Next Region"),
+            item("prev_panel", "Focus Previous Region"),
             Entry::Separator,
             check("toggle_focus", "Focus Mode"),
             check("toggle_typewriter", "Typewriter Mode"),
@@ -365,6 +480,44 @@ const MENUS: &[MenuSpec] = &[
             item("zoom_reset", "Actual Size"),
             Entry::Separator,
             Entry::Native(Native::Fullscreen),
+        ],
+    },
+    MenuSpec {
+        title: "Review",
+        id: None,
+        entries: &[
+            item("change_next", "Next Change"),
+            item("change_prev", "Previous Change"),
+            item("change_accept", "Accept Change"),
+            item("change_reject", "Reject Change"),
+            Entry::Separator,
+            item("file_next", "Next Undecided File"),
+            item("file_prev", "Previous Undecided File"),
+            Entry::Separator,
+            item("comment_next", "Next Comment"),
+            item("comment_prev", "Previous Comment"),
+            Entry::Separator,
+            item("review_undo", "Undo Last Review Action"),
+            item("review_options", "Review Options…"),
+            Entry::Sub(
+                "Agent Mode",
+                &[
+                    // Which document the items below act on: the active one, named by the frontend.
+                    Entry::Label(AGENT_MODE_DOC, "No document"),
+                    Entry::Separator,
+                    item("agent_mode_direct", "Direct"),
+                    item("agent_mode_audit", "Audit"),
+                    item("agent_mode_propose", "Propose"),
+                    item("agent_mode_comment", "Comment"),
+                ],
+            ),
+            Entry::Separator,
+            item("git_next_file", "Next Changed File (Git)"),
+            item("git_prev_file", "Previous Changed File (Git)"),
+            Entry::Separator,
+            item("review_list", "Show Change Cards"),
+            item("comment_cards", "Show or Hide Comment Cards"),
+            item("comment_markers", "Show or Hide Comment Markers"),
         ],
     },
     MenuSpec {
@@ -492,6 +645,7 @@ fn append(app: &AppHandle, menu: &Submenu<Wry>, entry: Entry, prefs: &Value) -> 
             };
             menu.append(&CheckMenuItem::with_id(app, id, label, true, on.and_then(Value::as_bool).unwrap_or(false), accelerator(id))?)
         }
+        Entry::Label(id, label) => menu.append(&MenuItem::with_id(app, id, label, false, None::<&str>)?),
         Entry::Separator => menu.append(&PredefinedMenuItem::separator(app)?),
         Entry::Sub(title, entries) => {
             let sub = Submenu::new(app, title, true)?;
@@ -567,9 +721,65 @@ pub fn set_menu_checked(app: AppHandle, id: String, checked: bool) -> Result<(),
     item.set_checked(checked).map_err(|e| e.to_string())
 }
 
+/// The line in Review > Agent Mode that names the document the modes are set for.
+const AGENT_MODE_DOC: &str = "agent_mode_doc";
+/// The menu lines whose words the frontend writes. Never an item that does something.
+const LABELS: &[&str] = &[AGENT_MODE_DOC];
+const MAX_LABEL: usize = 80;
+
+/// Menu words from a file name: one line, no control characters, not longer than a menu is wide.
+fn menu_label(text: &str) -> String {
+    let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() > MAX_LABEL {
+        format!("{}…", clean.chars().take(MAX_LABEL - 1).collect::<String>())
+    } else {
+        clean
+    }
+}
+
+/// Writes the words of one of the menu's label lines (the frontend knows which document is active).
+#[tauri::command]
+pub fn set_menu_label(app: AppHandle, id: String, text: String) -> Result<(), String> {
+    fn find(items: Vec<MenuItemKind<Wry>>, id: &str) -> Option<MenuItem<Wry>> {
+        for it in items {
+            match it {
+                MenuItemKind::MenuItem(m) if m.id().0 == id => return Some(m),
+                MenuItemKind::Submenu(s) => {
+                    if let Some(m) = s.items().ok().and_then(|i| find(i, id)) {
+                        return Some(m);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    if !LABELS.contains(&id.as_str()) {
+        return Err(format!("{id} is not a label"));
+    }
+    let menu = app.menu().ok_or("no menu")?;
+    let item = find(menu.items().map_err(|e| e.to_string())?, &id).ok_or_else(|| format!("no label {id}"))?;
+    item.set_text(menu_label(&text)).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review L5: the Agent Mode menu names its document; only label lines can be rewritten.
+    #[test]
+    fn the_agent_mode_menu_names_its_document_on_a_line_that_does_nothing() {
+        let review = menu("Review");
+        let at = review.iter().position(|e| matches!(e, Entry::Label(id, _) if *id == AGENT_MODE_DOC)).expect("the label");
+        assert!(matches!(review[at + 2], Entry::Item("agent_mode_direct", _)), "the label stands above the modes");
+        // No command has a label's id, so a label can never be made to look like one that acts.
+        for id in LABELS {
+            assert!(!MENUS.iter().flat_map(|m| ids(&menu(m.title))).any(|i| i == *id));
+        }
+        assert_eq!(menu_label("  notes\n\tfor\u{0} review.md "), "notes for review.md");
+        assert_eq!(menu_label(&"x".repeat(200)).chars().count(), MAX_LABEL);
+    }
 
     #[test]
     fn the_apps_webview_loads_only_the_app() {
@@ -660,7 +870,7 @@ mod tests {
 
     #[test]
     fn the_menus_and_the_registry_name_the_same_commands() {
-        assert_eq!(MENUS.iter().map(|m| m.title).collect::<Vec<_>>(), ["AMark", "File", "Edit", "Format", "View", "Window", "Help"]);
+        assert_eq!(MENUS.iter().map(|m| m.title).collect::<Vec<_>>(), ["AMark", "File", "Edit", "Format", "View", "Review", "Window", "Help"]);
         let mut in_menu: Vec<&str> = MENUS.iter().flat_map(|m| ids(&menu(m.title))).collect();
         in_menu.extend(ids(&[CLEAR_RECENTS]));
         in_menu.sort_unstable();
@@ -691,9 +901,28 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_only_commands_have_menu_items() {
+        // M9 accessibility: every command that had only a key is in a menu too.
+        let review = ids(&menu("Review"));
+        for id in ["change_next", "change_prev", "change_accept", "change_reject", "file_next", "file_prev", "comment_next", "comment_prev", "comment_cards", "comment_markers"] {
+            assert!(review.contains(&id), "{id}");
+        }
+        let format = ids(&menu("Format"));
+        for id in ["follow_link", "cite", "ask_agent", "selection_menu"] {
+            assert!(format.contains(&id), "{id}");
+        }
+        assert!(ids(&menu("View")).contains(&"focus_page"));
+        assert!(ids(&menu("Edit")).contains(&"select_next_occurrence"));
+        assert_eq!(accelerator("follow_link").as_deref(), Some("Alt+Enter"));
+        assert_eq!(accelerator("change_next").as_deref(), Some("CmdOrCtrl+Alt+ArrowRight"));
+        assert_eq!(accelerator("file_next").as_deref(), Some("CmdOrCtrl+Alt+]"));
+        assert_eq!(accelerator("comment_next").as_deref(), Some("Ctrl+CmdOrCtrl+ArrowRight"));
+    }
+
+    #[test]
     fn panels_and_modes_are_check_items_and_shortcuts_are_under_help() {
         let checks: Vec<&str> = menu("View").iter().filter_map(|e| if let Entry::Check(id, _) = e { Some(*id) } else { None }).collect();
-        assert_eq!(checks, ["toggle_sidebar", "toggle_drawer", "toggle_browser", "toggle_chat", "toggle_focus", "toggle_typewriter"]);
+        assert_eq!(checks, ["toggle_sidebar", "toggle_margin", "toggle_browser", "toggle_chat", "toggle_sources", "toggle_focus", "toggle_typewriter"]);
         assert_eq!(ids(&menu("Help")), ["shortcuts", "copy_diagnostics"]);
         assert!(!ids(&menu("View")).contains(&"shortcuts"));
         assert!(menu("File").iter().any(|e| matches!(e, Entry::Recents)), "File > Open Recent");

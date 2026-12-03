@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => undefi
 import { runCommand } from "../../app/commands";
 import type { BrowserNavState, BrowserTab } from "../../lib/ipc";
 import { useDocuments, type Doc } from "../../stores/documents";
-import { DEFAULT_LAYOUT, useLayout } from "../../stores/layout";
+import { DEFAULT_LAYOUT, FRESH_RUNTIME, isPanelShown, useLayout } from "../../stores/layout";
 import { useCapture } from "../sources/captureStore";
 import { BrowserPanel } from "./BrowserPanel";
 import { useOverlays } from "./overlay";
@@ -61,7 +61,7 @@ beforeEach(async () => {
     if (cmd === "browser_find") return { found: true, count: 1, current: 1 };
     return undefined;
   });
-  useLayout.setState({ ...DEFAULT_LAYOUT, viewport: 0, keep: null, refused: 0 });
+  useLayout.setState({ ...DEFAULT_LAYOUT, ...FRESH_RUNTIME });
   useLayout.getState().setVisible("browser", true);
   useOverlays.setState({ keys: new Set() });
   useCapture.setState({ captured: {}, busy: {}, notice: null, revealed: null });
@@ -176,7 +176,12 @@ describe("downloads and sign-in", () => {
 
   it("names the host and who started the download", async () => {
     await set([tab(1)], { downloads: [{ ...download, status: "done" }, { ...download, id: 2, status: "waiting", byAgent: false, host: "data:" }] });
-    expect(all('[data-testid="download-origin"]').map((e) => e.textContent)).toEqual(["from 127.0.0.1:49695 · started by the agent", "from a data: address · in your tab"]);
+    const origins = () => all('[data-testid="download-origin"]').map((e) => e.textContent);
+    expect(origins()).toEqual(["from a data: address · in your tab"]);
+    // The question comes first; the others are counted, and shown on request.
+    expect($('[data-testid="downloads-earlier"]').textContent).toBe("1 earlier download");
+    await click($('[data-testid="downloads-earlier"]'));
+    expect(origins()).toEqual(["from a data: address · in your tab", "from 127.0.0.1:49695 · started by the agent"]);
   });
 
   it("keeps finished downloads to one line each and clears them together", async () => {
@@ -241,7 +246,7 @@ describe("the agent in a tab", () => {
       ok = await focusBrowserTab(2);
     });
     expect(ok).toBe(true);
-    expect(useLayout.getState().browser.visible).toBe(true);
+    expect(isPanelShown("browser")).toBe(true);
     expect(calls("browser_tab_activate")).toEqual([{ tab: 2 }]);
     expect(document.activeElement).toBe($("#browser-tab-2"));
     expect($('[data-strip-key="2"]').dataset.spotlight).toBe("true");

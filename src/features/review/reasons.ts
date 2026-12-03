@@ -20,8 +20,8 @@ export interface AgentReason {
   at: number;
 }
 
-/** Reasons per document path: edit id -> reason. */
-export const useReasons = create<{ byPath: Record<string, Record<string, string>> }>(() => ({ byPath: {} }));
+/** Reasons per document path: edit id -> reason; and, for edits of AMark's own chats, edit id -> turn. */
+export const useReasons = create<{ byPath: Record<string, Record<string, string>>; turns: Record<string, Record<string, string>> }>(() => ({ byPath: {}, turns: {} }));
 
 const loading = new Map<string, Promise<void>>();
 
@@ -30,13 +30,19 @@ export function newEditId(): string {
   return c?.randomUUID ? c.randomUUID().replace(/-/g, "").slice(0, 16) : Math.random().toString(36).slice(2, 18);
 }
 
-/** Stores the reason for edit `editId` (call after the edit was applied under the lane `a:<editId>`). */
-export async function recordAgentReason(path: string, editId: string, reason: string): Promise<void> {
+/**
+ * Stores the reason for edit `editId` (call after the edit was applied under the lane `a:<editId>`),
+ * and the agent turn it belongs to when it has one.
+ */
+export async function recordAgentReason(path: string, editId: string, reason: string, turn?: string): Promise<void> {
   const r = reason.trim().slice(0, 500);
-  if (!r) return;
-  useReasons.setState((s) => ({ byPath: { ...s.byPath, [path]: { ...(s.byPath[path] ?? {}), [editId]: r } } }));
+  if (!r && !turn) return;
+  useReasons.setState((s) => ({
+    byPath: r ? { ...s.byPath, [path]: { ...(s.byPath[path] ?? {}), [editId]: r } } : s.byPath,
+    turns: turn ? { ...s.turns, [path]: { ...(s.turns[path] ?? {}), [editId]: turn } } : s.turns,
+  }));
   try {
-    await reviewIpc.agentReasonSet(path, editId, r);
+    await reviewIpc.agentReasonSet(path, editId, r, turn);
   } catch {
     /* kept for this session in memory; reasons are a nicety */
   }
@@ -49,8 +55,12 @@ export function loadReasons(path: string, force = false): Promise<void> {
     .agentReasons(path)
     .then((rows) => {
       const map: Record<string, string> = {};
-      for (const row of rows) map[row.id] = row.reason;
-      useReasons.setState((s) => ({ byPath: { ...s.byPath, [path]: { ...map, ...(s.byPath[path] ?? {}) } } }));
+      const turns: Record<string, string> = {};
+      for (const row of rows ?? []) {
+        if (row.reason) map[row.id] = row.reason;
+        if (row.turn) turns[row.id] = row.turn;
+      }
+      useReasons.setState((s) => ({ byPath: { ...s.byPath, [path]: { ...map, ...(s.byPath[path] ?? {}) } }, turns: { ...s.turns, [path]: { ...turns, ...(s.turns[path] ?? {}) } } }));
     })
     .catch(() => undefined)
     .finally(() => loading.delete(path));
@@ -72,10 +82,13 @@ export function reasonForEdits(path: string, editIds: string[] | undefined, byPa
 /** A document moved: its cached reasons follow (the database rows already moved with it). */
 export function moveAgentReasons(from: string, to: string): void {
   useReasons.setState((s) => {
-    if (!s.byPath[from]) return s;
-    const next = { ...s.byPath, [to]: s.byPath[from]! };
-    delete next[from];
-    return { byPath: next };
+    const move = (all: Record<string, Record<string, string>>) => {
+      if (!all[from]) return all;
+      const next = { ...all, [to]: all[from]! };
+      delete next[from];
+      return next;
+    };
+    return { byPath: move(s.byPath), turns: move(s.turns) };
   });
   moveLegacy(from, to);
 }
@@ -134,5 +147,5 @@ export function legacyReasonFor(path: string, oldText: string, newText: string):
 /** Forgets the cached reasons (tests; the legacy list is read again from storage). */
 export function clearAgentReasons(): void {
   legacy = null;
-  useReasons.setState({ byPath: {} });
+  useReasons.setState({ byPath: {}, turns: {} });
 }

@@ -1,4 +1,11 @@
 import { activeDoc, useDocuments } from "../../stores/documents";
+import { useFolder } from "../../stores/folder";
+import { ask, commentAttachment } from "../review/ask";
+import { lineOf } from "../review/blocks";
+import { commentItemId } from "../review/items";
+import { recompute } from "../review/service";
+import { selectItem, tagFor } from "../review/session";
+import { relativeTo } from "../review/toReview";
 import { useUi } from "../../stores/ui";
 import { flushEditors } from "../editor/formatCommands";
 import { applyThroughEditor } from "../review/apply";
@@ -63,6 +70,28 @@ export function postComment(body: string): void {
     return;
   }
   useComments.getState().setComposer(null);
+}
+
+/** "Also ask the agent": the comment is written into the file, and sent to the agent as a message. */
+export async function postAndAsk(body: string): Promise<boolean> {
+  const comp = useComments.getState().composer;
+  const text = body.trim();
+  if (!comp || !text) return false;
+  const quote = comp.quote;
+  postComment(text);
+  if (useComments.getState().composer) return false; // it could not be placed (said by postComment)
+  flushEditors(comp.docId);
+  recompute(comp.docId);
+  const d = docById(comp.docId);
+  if (!d?.path) {
+    useUi.getState().notify("The comment was written. Save the draft as a file to ask the agent about it.");
+    return false;
+  }
+  const c = [...parseComments(d.text)].reverse().find((x) => x.body === text && x.author === reviewerName());
+  if (!c) return false;
+  const tag = tagFor(comp.docId, commentItemId(c.id)) ?? `C${c.index + 1}`;
+  selectItem(comp.docId, commentItemId(c.id));
+  return ask(text, commentAttachment({ tag, path: d.path, shown: relativeTo(useFolder.getState().folder, d.path), quote, line: lineOf(d.text, c.anchorFrom), comment: c }));
 }
 
 export function cancelComposer(): void {

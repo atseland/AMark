@@ -96,6 +96,14 @@ export class FormattedSync {
     return this.text;
   }
 
+  /**
+   * The document as it would be stored if the editor held `md`, without storing it: how a place in
+   * the editor is found in the Markdown.
+   */
+  preview(md: string): string | null {
+    return this.loaded ? this.front + mergeEdit(this.body, this.known, md) : null;
+  }
+
   private remember(state: string): void {
     this.frontByState.delete(state);
     this.frontByState.set(state, this.front);

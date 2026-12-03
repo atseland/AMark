@@ -8,13 +8,21 @@ import { ANY_TOKEN } from "../comments/markerGrammar";
 
 const WORD: Record<Author, string> = { "in-app": "You", agent: "Agent", incoming: "Outside AMark" };
 
-export function originLabel(c: { origin: Origin; authors?: Author[] }): string {
+/**
+ * Who wrote a change, in words. A change the record cannot prove (`unproven`) is never "You" (R1):
+ * its writer is not known. A "mixed" change without its authors is "More than one writer".
+ */
+export function originLabel(c: { origin: Origin; authors?: Author[]; unproven?: true }): string {
+  if (c.unproven) return UNKNOWN;
   if (c.origin !== "mixed") return WORD[c.origin];
-  const parts = c.authors && c.authors.length > 1 ? c.authors : (["in-app", "agent"] as Author[]);
-  return parts.map((a, i) => (i === 0 ? WORD[a] : a === "agent" ? "agent" : "outside AMark")).join(" + ");
+  if (!c.authors || c.authors.length < 2) return "More than one writer";
+  return c.authors.map((a, i) => (i === 0 ? WORD[a] : a === "agent" ? "agent" : "outside AMark")).join(" + ");
 }
 
-export function originHint(c: { origin: Origin; authors?: Author[] }): string {
+const UNKNOWN = "Writer not known";
+
+export function originHint(c: { origin: Origin; authors?: Author[]; unproven?: true }): string {
+  if (c.unproven) return "AMark's record cannot prove who wrote this (it was stored by an older version, or no longer matches the text): it may be yours, the agent's or from outside AMark.";
   switch (c.origin) {
     case "in-app":
       return "Written by you in AMark";
@@ -34,12 +42,28 @@ export function originClass(c: { origin: Origin }): "app" | "agent" | "incoming"
 
 const MARKERS = new RegExp(ANY_TOKEN, "g");
 
+/** A list bullet or number, heading marks or a quote mark at the start of a line. */
+const BLOCK_SYNTAX = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|>[ \t]?)/gm;
+
+/**
+ * Removed text without the syntax that starts its lines: where a removal crosses into the next list
+ * item, "- " is the item's bullet, which is still there. The first line counts only when the text is
+ * whole lines (it ends with a line break), else it starts inside a line.
+ */
+function withoutBlockSyntax(text: string): string {
+  if (!text.includes("\n")) return text;
+  const whole = /\n[ \t]*$/.test(text);
+  const firstEnd = text.indexOf("\n");
+  const head = whole ? text.slice(0, firstEnd).replace(BLOCK_SYNTAX, "") : text.slice(0, firstEnd);
+  return head + text.slice(firstEnd).replace(BLOCK_SYNTAX, "");
+}
+
 /**
  * Text without the line breaks at its ends (`leading` keeps the ones in front: in the text itself
  * they say that a break was removed), the ones inside shown as ⏎; "" when only white space is left.
  */
 export function trimmedPreview(text: string, leading = false, max = 300): string {
-  let core = text.replace(MARKERS, "").replace(/(?:\r?\n[ \t]*)+$/, "");
+  let core = withoutBlockSyntax(text.replace(MARKERS, "")).replace(/(?:\r?\n[ \t]*)+$/, "");
   if (!leading) core = core.replace(/^(?:[ \t]*\r?\n)+/, "");
   if (core.trim() === "") return "";
   const one = core.replace(/\s*\r?\n\s*/g, " ⏎ ");
@@ -61,8 +85,8 @@ export function changeParts(c: Pick<Change, "oldText" | "newText">, clean: (s: s
   return { del, ins, kind: del && ins ? "Replaced" : del ? "Removed" : ins ? "Added" : "Spacing" };
 }
 
-/** Co-author names that are coding agents, as their commit trailers write them. */
-const AGENT_NAME = /^(claude|claude code|codex|copilot|github copilot|cursor|gemini|devin|aider)\b/i;
+/** Author names that are coding agents, as commits and their trailers write them. */
+const AGENT_NAME = /^(claude|claude code|codex|copilot|github copilot|cursor|gemini|devin|aider)\b|[-_ ]agent\b/i;
 
 export const isAgentName = (name: string): boolean => AGENT_NAME.test(name.trim());
 

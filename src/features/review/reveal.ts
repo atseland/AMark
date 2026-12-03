@@ -1,25 +1,49 @@
 import { getEditor } from "../editor/formatCommands";
+import { getCommentBackend } from "../comments/store";
 import { useDocuments } from "../../stores/documents";
 import type { Change } from "./changes";
 import { scrollMotion } from "../../lib/motion";
+import { lineOf } from "./blocks";
+import type { ReviewItem } from "./items";
 import { getReview, patchReview } from "./store";
 
-/** Scroll the editor so the change is on screen. */
-export function revealChange(docId: string, c: Change | null | undefined): void {
-  if (!c) return;
-  const d = useDocuments.getState().docs.find((x) => x.id === docId);
-  if (!d) return;
-  if (d.view === "source") {
-    const line = d.text.slice(0, c.curFrom).split("\n").length;
-    getEditor(docId, "source")?.revealLine(line);
-  }
-  // Decorations render a `data-change` element in both views; wait a frame for them to update.
+/** Brings the element a selector names into view, once the decorations have drawn it. */
+function scrollToDrawn(docId: string, selector: string): void {
   const tryScroll = (n: number) => {
-    const el = document.querySelector(`[data-doc="${docId}"] [data-change="${c.id}"]`);
+    const el = [...document.querySelectorAll(`[data-doc="${docId}"] ${selector}`)].find((e) => !e.closest(".hidden"));
     if (el) el.scrollIntoView({ block: "center", behavior: scrollMotion() });
     else if (n > 0) setTimeout(() => tryScroll(n - 1), 80);
   };
   setTimeout(() => tryScroll(5), 60);
+}
+
+function revealOffset(docId: string, pos: number): void {
+  const d = useDocuments.getState().docs.find((x) => x.id === docId);
+  if (d?.view === "source") getEditor(docId, "source")?.revealLine(lineOf(d.text, pos));
+}
+
+/** Scroll the editor so the change is on screen. */
+export function revealChange(docId: string, c: Change | null | undefined): void {
+  if (!c || !useDocuments.getState().docs.some((x) => x.id === docId)) return;
+  revealOffset(docId, c.curFrom);
+  // Decorations render a `data-change` element in both views.
+  scrollToDrawn(docId, `[data-change="${c.id}"], [data-tag-for="${c.id}"]`);
+}
+
+/** The same for any item of the review. */
+export function revealItem(docId: string, item: ReviewItem | null | undefined): void {
+  if (!item) return;
+  if (item.kind === "change") return revealChange(docId, item.change);
+  const d = useDocuments.getState().docs.find((x) => x.id === docId);
+  if (!d) return;
+  if (item.kind === "comment") {
+    const b = getCommentBackend(docId, d.view);
+    const c = b?.comments().find((x) => x.id === item.comment.id);
+    if (b && c) b.reveal(c);
+    return;
+  }
+  revealOffset(docId, item.from);
+  scrollToDrawn(docId, `button[data-tag="${item.tag}"]`);
 }
 
 /** How long a spotlighted passage stays outlined. */
@@ -36,12 +60,7 @@ export function revealPassage(docId: string, range: { from: number; to: number }
   if (!getReview(docId)) return;
   const spot = { ...range };
   patchReview(docId, { spot });
-  const tryScroll = (n: number) => {
-    const el = document.querySelector(`[data-doc="${docId}"] [data-spot]`);
-    if (el) el.scrollIntoView({ block: "center", behavior: scrollMotion() });
-    else if (n > 0) setTimeout(() => tryScroll(n - 1), 80);
-  };
-  setTimeout(() => tryScroll(5), 60);
+  scrollToDrawn(docId, "[data-spot]");
   setTimeout(() => {
     if (getReview(docId)?.spot === spot) patchReview(docId, { spot: null });
   }, SPOT_MS);

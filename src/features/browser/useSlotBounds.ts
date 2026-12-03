@@ -2,6 +2,10 @@ import { useEffect, useRef, type RefObject } from "react";
 import { browserIpc } from "../../lib/ipc";
 import { useLayout } from "../../stores/layout";
 
+let reported = false;
+/** Has the page been given a place on screen in this window? Without one, no page can be made. */
+export const slotSeen = (): boolean => reported;
+
 /**
  * Keeps the native browser view glued to `ref`'s rectangle. Reports in logical window px
  * (CSS px x webview zoom). Changes are detected on animation frames for as long as anything is
@@ -35,6 +39,7 @@ export function useSlotBounds(ref: RefObject<HTMLElement | null>, zoom: number):
       const key = `${x},${y},${w},${h}`;
       if (key === last || w < 1 || h < 1) return false;
       last = key;
+      reported = true;
       void browserIpc.setBounds(x, y, w, h).catch(() => undefined);
       return true;
     };

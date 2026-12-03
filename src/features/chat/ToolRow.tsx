@@ -20,14 +20,14 @@ export interface RowContext {
 
 function StateMark({ state }: { state: RowState }) {
   if (state === "running") return <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border border-faint border-t-accent" aria-hidden="true" />;
-  const icon = state === "done" ? "check" : state === "waiting" || state === "failed" ? "alert" : "close";
+  const icon = state === "done" ? "check" : state === "waiting" ? "hourglass" : state === "failed" ? "alert" : "close";
   const tone = state === "failed" ? "text-danger" : state === "waiting" ? "text-warning" : "text-faint";
   return <Icon name={icon} size={12} className={`shrink-0 ${tone}`} />;
 }
 
 export function OutcomeLine({ value, revoke }: { value: Outcome; revoke: RowContext["revoke"] }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-1.5 px-2 pb-1.5 pl-[26px] text-[11.5px] text-muted" data-testid="approval-outcome" data-tone={value.tone}>
+    <div className="flex flex-wrap items-baseline gap-x-1.5 px-2 pb-1.5 pl-[26px] text-[12px] text-muted" data-testid="approval-outcome" data-tone={value.tone}>
       <span className="min-w-0 break-words">{value.text}</span>
       {value.withdraw && (
         <button type="button" data-testid="approval-withdraw" onClick={() => revoke(value.withdraw!)} className="min-h-6 rounded px-1 text-accent underline underline-offset-2 hover:bg-hover">
@@ -42,7 +42,7 @@ function ShowEdit({ item }: { item: ChatItem }) {
   const edit = editSummary(item);
   if (!edit) return null;
   return (
-    <div className="flex flex-wrap items-baseline gap-x-1.5 px-2 pb-1.5 pl-[26px] text-[11.5px] text-muted" data-testid="chat-edit">
+    <div className="flex flex-wrap items-baseline gap-x-1.5 px-2 pb-1.5 pl-[26px] text-[12px] text-muted" data-testid="chat-edit">
       <span className="min-w-0 flex-1 basis-40 truncate">{edit.line}</span>
       <button
         type="button"
@@ -79,19 +79,19 @@ export function ToolRow({ item, cards, known, live, revoke }: { item: ChatItem; 
   const other = all.filter((o) => !allowed.includes(o));
   const failed = state === "failed";
   return (
-    <div className={`rounded border ${failed ? "border-danger/40" : "border-line"} bg-bg text-[12px]`} data-testid="chat-tool" data-status={item.status} data-state={state}>
+    <div className={`max-w-full rounded-md border ${open ? "" : "w-fit"} ${failed ? "border-danger" : "border-line"} bg-bg text-[12px]`} data-testid="chat-tool" data-status={item.status} data-state={state}>
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left">
         <StateMark state={state} />
         <span className="flex min-w-0 flex-1 items-baseline gap-1" title={words.title}>
           <span className="max-w-full shrink-0 truncate font-medium">{verb}</span>
-          <span className={`truncate text-muted ${words.code ? "font-mono text-[11.5px]" : ""}`}>{words.target}</span>
+          <span className={`truncate text-muted ${words.code ? "font-mono text-[12px]" : ""}`}>{words.target}</span>
         </span>
         {allowed.length > 0 && (
-          <span className="shrink-0 text-[11px] text-faint" data-testid="row-allowed" title={allowed.map((o) => o.value.text).join("\n")}>
+          <span className="shrink-0 text-[12px] text-faint" data-testid="row-allowed" title={allowed.map((o) => o.value.text).join("\n")}>
             {before ? "Allowed earlier" : "Allowed"}
           </span>
         )}
-        {state === "done" ? <span className="sr-only">{STATE_WORD.done}</span> : <span className={`shrink-0 text-[11px] ${failed ? "text-danger" : state === "waiting" ? "text-warning" : "text-faint"}`}>{STATE_WORD[state]}</span>}
+        {state === "done" ? <span className="sr-only">{STATE_WORD.done}</span> : <span className={`shrink-0 text-[12px] ${failed ? "text-danger" : state === "waiting" ? "text-warning" : "text-faint"}`}>{STATE_WORD[state]}</span>}
         <Icon name="chevron" size={11} className={`shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
       {(open ? all : other).map((o) => (
@@ -105,17 +105,17 @@ export function ToolRow({ item, cards, known, live, revoke }: { item: ChatItem; 
               You were asked: <Sentence parts={headline(c)} />
             </div>
           ))}
-          <div className="text-[11px] text-faint">Tool: {item.name}</div>
+          <div className="text-[12px] text-faint">Tool: {item.name}</div>
           {item.input !== undefined && item.input !== null && (
             <div>
               <div className="mb-0.5 text-faint">Input</div>
-              <pre className="max-h-48 overflow-auto rounded bg-[var(--code-bg)] p-1.5 font-mono text-[11.5px] whitespace-pre-wrap [overflow-wrap:anywhere]">{visible(clipResult(pretty(item.input)))}</pre>
+              <pre className="max-h-48 overflow-auto rounded bg-[var(--code-bg)] p-1.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{visible(clipResult(pretty(item.input)))}</pre>
             </div>
           )}
           {item.result !== undefined && (
             <div>
               <div className={`mb-0.5 ${failed ? "text-danger" : "text-faint"}`}>{failed ? "Error" : "Result"}</div>
-              <pre className="max-h-64 overflow-auto rounded bg-[var(--code-bg)] p-1.5 font-mono text-[11.5px] whitespace-pre-wrap [overflow-wrap:anywhere]">{clipResult(item.result) || "(empty)"}</pre>
+              <pre className="max-h-64 overflow-auto rounded bg-[var(--code-bg)] p-1.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{clipResult(item.result) || "(empty)"}</pre>
             </div>
           )}
           {item.status === "interrupted" && <div className="text-faint">Stopped before it finished.</div>}

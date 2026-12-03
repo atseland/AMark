@@ -96,6 +96,35 @@ export function recheckText(v: StatusView): string {
   return `${status.replace(/_/g, " ")}${detail ? ` (${detail})` : ""}`;
 }
 
+const titleWords = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Does the title a footnote gives its source differ from what the captured page is shown as? The
+ * footnote is text in the document (an agent may have written it); "verified" only says that the
+ * quote is on the captured page, not that the page is what the footnote calls it. Only the same
+ * words (case and punctuation aside) count as the same: a footnote title inside the captured one
+ * ("Release notes" in "Release notes and download links") is still the document's own wording
+ * (round 2, 6). An empty footnote title says nothing, so it does not differ.
+ */
+export function titleDiffers(cited: string, captured: string | undefined | null): boolean {
+  const a = titleWords(cited);
+  return !!a && a !== titleWords(captured ?? "");
+}
+
+/**
+ * What stands beside a verification mark: only what the capture says, its own title or, without
+ * one, its own address. Never the footnote's title, which is the document's claim.
+ */
+export function capturedName(source: { title?: string | null; final_url?: string | null; url?: string | null } | null | undefined): string | null {
+  if (!source) return null;
+  return source.title?.trim() || source.final_url || source.url || null;
+}
+
+/** The footnote's title, to be shown apart as "cited as …", when it says something else than the capture's name. */
+export function citedAs(cited: string | undefined, captured: string | null): string | null {
+  return cited && captured && titleDiffers(cited, captured) ? cited.trim() : null;
+}
+
 export const needsAttention = (s: StatusView["status"]) => s === "missing" || s === "changed" || s === "gone";
 
 const inFlight = new Map<string, Promise<void>>();
@@ -154,7 +183,7 @@ async function loadRechecks(ids: string[]): Promise<void> {
     const at = epoch;
     let list: RecheckResult[] = [];
     try {
-      list = await sourcesIpc.lastChecks(want);
+      list = (await sourcesIpc.lastChecks(want)) ?? [];
     } catch (e) {
       console.error("last re-checks failed", errorMessage(e));
     }

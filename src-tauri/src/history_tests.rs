@@ -86,7 +86,7 @@ fn give_history(db: &Db, path: &str, root: &str) -> (String, i64) {
     crate::review::baseline_set(
         db,
         path,
-        &BaselinePatch { content: Some("v-two\n".into()), origin_kind: Some("version".into()), origin_ref: Some(second.to_string()), origin_label: Some("named".into()), lanes: Some("{}".into()), disk_text: Some("text\n".into()) },
+        &BaselinePatch { content: Some("v-two\n".into()), origin_kind: Some("version".into()), origin_ref: Some(second.to_string()), origin_label: Some("named".into()), lanes: Some("{}".into()), disk_text: Some("text\n".into()), ledger: None },
     )
     .unwrap();
     crate::audit::reviewed_set(&db.conn(), path, root, "0123456789012345678901234567890123456789").unwrap();

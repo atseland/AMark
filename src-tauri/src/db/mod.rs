@@ -116,7 +116,15 @@ const MIGRATIONS: &[Step] = &[
     // 5: more than one agent (M8): which one a chat talks to, and who asks the user about AMark's
     // tools in it. Every chat from before is Claude's.
     Step::Rust(add_agent_provider),
+    // 6: review in the margin (M9): the numbering of a review (so a tag stays the same tag), and
+    // the agent turn an edit came from (so changes of one turn in several files find each other).
+    Step::Rust(add_review_margin),
 ];
+
+fn add_review_margin(c: &Connection) -> rusqlite::Result<()> {
+    add_column_if_missing(c, "working_baselines", "ledger", "TEXT")?;
+    add_column_if_missing(c, "agent_reasons", "turn", "TEXT")
+}
 
 fn add_agent_provider(c: &Connection) -> rusqlite::Result<()> {
     add_column_if_missing(c, "agent_sessions", "provider", "TEXT NOT NULL DEFAULT 'claude'")?;

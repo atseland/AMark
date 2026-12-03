@@ -92,6 +92,18 @@ export function Dialog({
   );
 }
 
+/** The box of a question with a few fields (Export is the model, board A22): size and look. */
+export const DIALOG_BOX = "flex max-h-[calc(100vh-24px)] w-[460px] max-w-[92vw] flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-bg p-4 text-[13px] shadow-[var(--shadow-dialog)]";
+
+/** Cancel as the boards draw it, with its key. */
+export function CancelButton({ onClick, label = "Cancel" }: { onClick: () => void; label?: string }) {
+  return (
+    <button type="button" className="am-btn" onClick={onClick}>
+      {label} <kbd className="rounded-[3px] border border-current px-0.5 font-sans text-[12px]">Esc</kbd>
+    </button>
+  );
+}
+
 /** The visible way out, the same in every dialog. */
 export function CloseButton({ onClick }: { onClick: () => void }) {
   return (

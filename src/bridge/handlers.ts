@@ -6,17 +6,19 @@
  * To add a tool (M3: versions, comments, review...): add its entry in
  * `src-tauri/src/mcp/registry.rs` and a handler with the same name here.
  */
+import { typewriterOn } from "../features/writing/modes";
 import { errorMessage, ipc, type TreeNode, type ViewMode } from "../lib/ipc";
 import { join } from "../lib/paths";
 import { getEditor } from "../features/editor/formatCommands";
 import { activeDoc, canonical, docTitle, FORMATTED_MAX_CHARS, isDirty, useDocuments, type Doc } from "../stores/documents";
 import { useFolder } from "../stores/folder";
-import { fitOf, useLayout, type DrawerTab, type PanelId } from "../stores/layout";
+import { hiddenForRoom, isWanted, PANEL_IDS, SIDE_VIEWS, useLayout, fitOf, type PanelId, type SideView } from "../stores/layout";
 import { useSettings } from "../stores/settings";
 import { m3bHandlers } from "./m3bHandlers";
 import { reviewHandlers } from "./reviewHandlers";
 import { gitHandlers } from "../features/git/handlers";
 import { modeInfo, modeOf, refreshMode } from "../features/policy/store";
+import { layoutChanged } from "../features/chat/cardGuard";
 import { cliHandlers } from "./cliHandlers";
 import { imageHandlers } from "./imageHandlers";
 import { withOrigin } from "../features/review/origin";
@@ -38,13 +40,21 @@ export interface HandlerCtx {
 export const NO_CTX: HandlerCtx = { cancelled: () => false, throwIfCancelled: () => undefined };
 export type Handler = (args: Args, ctx?: HandlerCtx) => Promise<unknown> | unknown;
 
-const PANELS: PanelId[] = ["sidebar", "browser", "chat", "drawer"];
-
-/** The panels as the agent sees them: the user's choice, and whether the window is too narrow to show one. */
+/**
+ * The panels as the agent sees them: whether the user (or the agent) wants each on screen, its width
+ * while it is, and whether the window is too narrow to show it. Browser, chat and sources share the
+ * one pane on the right; the margin is a lane when visible and a strip of markers otherwise.
+ */
 function panelReport() {
   const l = useLayout.getState();
-  const hidden = fitOf(l).hidden;
-  return Object.fromEntries(PANELS.map((p) => [p, { ...l[p], ...(hidden.includes(p) ? { hidden_for_room: true } : {}) }]));
+  const fit = fitOf(l);
+  return Object.fromEntries(
+    PANEL_IDS.map((p: PanelId) => {
+      const visible = isWanted(l, p);
+      const width = !visible ? undefined : p === "sidebar" ? fit.sidebar : p === "margin" ? fit.margin : fit.pane;
+      return [p, { visible, ...(width ? { width } : {}), ...(hiddenForRoom(l, p) ? { hidden_for_room: true } : {}) }];
+    }),
+  );
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -129,11 +139,11 @@ function currentSelection(d: Doc | undefined) {
 }
 
 /** Applies new text through the visible editor (undoable); falls back to the store. */
-export async function applyDocText(d: Doc, text: string, lane: Lane = "agent"): Promise<void> {
+export async function applyDocText(d: Doc, text: string, lane: Lane): Promise<void> {
   const { activeId, setText } = useDocuments.getState();
   const handle = getEditor(d.id, d.view);
-  // Agent edits are their own origin in review (shown like in-app edits, labelled "agent"); an
-  // edit with a reason gets its own lane `a:<id>`, which keys the reason.
+  // Agent edits are their own origin in review (shown like in-app edits, labelled "agent"); every
+  // edit gets its own lane `a:<id>` (see `editNote`), which keys its reason when it has one.
   withOrigin(lane, () => {
     if (handle && activeId === d.id) handle.applyText(text);
     else setText(d.id, text);
@@ -165,7 +175,9 @@ const get_ui_state: Handler = async () => {
     folder: useFolder.getState().folder,
     panels: panelReport(),
     sidebar_tab: layout.sidebarTab,
-    drawer_tab: layout.drawerTab,
+    // Focus mode hides every panel but the document; the user sees only a title line and the text.
+    focus_mode: layout.focus,
+    typewriter_mode: typewriterOn(),
     tabs: docs.map((d) => ({
       id: d.id,
       path: d.path,
@@ -179,25 +191,37 @@ const get_ui_state: Handler = async () => {
     active_document: active
       ? { id: active.id, path: active.path, title: docTitle(active), view: active.view, lines: lineCount(active.text), mode: active.kind === "file" ? modeOf(active.path) : "direct", selection: hidden ? null : currentSelection(active) }
       : null,
-    note: "Drafts have no path: pass their tab id as `path` to the document tools. `mode` is the agent edit policy of the file (direct, audit, propose, comment).",
+    note: `Drafts have no path: pass their tab id as \`path\` to the document tools. \`mode\` is the agent edit policy of the file (direct, audit, propose, comment).${layout.focus ? " Focus mode is on: the user sees only the document and a title line; showing a panel ends focus mode, so do it only when asked." : ""}`,
   };
 };
 
 const set_panels: Handler = async (args, ctx = NO_CTX) => {
   ctx.throwIfCancelled();
+  // What this changes on screen makes a waiting request card hold its answers for a moment (the fit
+  // also does so by itself, `chat/cardGuard.ts`). A call that changes nothing visible does not: repeated
+  // no-op calls must not keep a still card unanswerable.
+  // The side panel's tab counts only while the side panel is on screen: switching the tab of a
+  // hidden panel changes nothing the user sees (final re-check, 4).
+  const shown = () => {
+    const s = useLayout.getState();
+    const fit = fitOf(s);
+    return JSON.stringify([fit, fit.sidebar > 0 ? s.sidebarTab : null]);
+  };
+  const before = shown();
   const layout = useLayout.getState();
-  for (const p of PANELS) {
+  const tab = str(args, "sidebar_tab");
+  if (tab && SIDE_VIEWS.includes(tab as SideView)) layout.setSidebarTab(tab as SideView);
+  // The pane first: opening it closes the tree and the lane, which the same call may ask back.
+  const order: PanelId[] = ["browser", "chat", "sources", "sidebar", "margin"];
+  for (const p of order) {
     const cfg = args[p] as { visible?: boolean; width?: number } | undefined;
     if (!cfg) continue;
-    const willBeVisible = cfg.visible ?? useLayout.getState()[p].visible;
-    if (typeof cfg.width === "number") layout.setWidth(p, Math.min(Math.max(Math.round(cfg.width), 200), 900));
-    layout.setVisible(p, willBeVisible);
+    if (typeof cfg.width === "number") layout.setWidth(p, cfg.width);
+    if (typeof cfg.visible === "boolean") layout.setVisible(p, cfg.visible);
   }
-  if (str(args, "sidebar_tab")) layout.setSidebarTab(str(args, "sidebar_tab") as "files" | "search" | "outline");
-  if (str(args, "drawer_tab")) layout.setDrawerTab(str(args, "drawer_tab") as DrawerTab);
+  if (shown() !== before) layoutChanged();
   await sleep(50);
-  const l = useLayout.getState();
-  return { panels: panelReport(), sidebar_tab: l.sidebarTab, drawer_tab: l.drawerTab };
+  return { panels: panelReport(), sidebar_tab: useLayout.getState().sidebarTab };
 };
 
 function renderTree(node: TreeNode, depth: number, maxDepth: number, mdOnly: boolean, out: string[], indent = ""): boolean {
@@ -331,6 +355,20 @@ const get_selection: Handler = () => {
   return { document: docRef(d), view: d.view, empty: s.text === "", ...s };
 };
 
+/**
+ * An agent edit's own id (its lane is `a:<id>`), and what is kept about it for a saved file: its
+ * reason, and the turn of AMark's own chat that made it (`_turn`, set by the MCP server). Every edit
+ * gets an id, with a reason or without: two edits are never one writer (round 3, item 5), so the
+ * halves of a footnote that two calls wrote are never taken as one edit's.
+ */
+export function editNote(d: Doc, args: Args): { id: string; store: () => Promise<void> } {
+  const path = d.path;
+  const reason = str(args, "reason")?.trim() ?? "";
+  const turn = str(args, "_turn");
+  const id = newEditId();
+  return { id, store: async () => (path && (reason || turn) ? recordAgentReason(path, id, reason, turn) : undefined) };
+}
+
 const edit_document: Handler = async (args, ctx = NO_CTX) => {
   const d = await ensureDoc(str(args, "path"));
   const gate = await gateWrite(d, "edit_document");
@@ -354,12 +392,11 @@ const edit_document: Handler = async (args, ctx = NO_CTX) => {
   ctx.throwIfCancelled(); // the request may have timed out while the document was opening
   if (gate === "propose") {
     if (d.kind !== "file" || !d.path) throw new Error("Only saved files can be in propose mode.");
-    return proposeText(d as Doc & { path: string }, next, str(args, "reason"));
+    return proposeText(d as Doc & { path: string }, next, str(args, "reason"), { turn: str(args, "_turn") });
   }
-  const reason = d.path ? str(args, "reason")?.trim() : undefined;
-  const editId = reason ? newEditId() : null;
-  await applyDocText(d, next, editId ? `a:${editId}` : "agent");
-  if (editId && reason && d.path) await recordAgentReason(d.path, editId, reason);
+  const noted = editNote(d, args);
+  await applyDocText(d, next, `a:${noted.id}`);
+  await noted.store();
   const after = useDocuments.getState().docs.find((x) => x.id === d.id)!;
   return `${summary} in ${docRef(d)}. The document now has ${lineCount(after.text)} lines.`;
 };
@@ -374,23 +411,23 @@ export const insert_text: Handler = async (args, ctx = NO_CTX) => {
   if (gate === "propose") {
     if (position === "cursor") throw new Error("This file is in propose mode: 'cursor' cannot be used, give position end, start or after_line.");
     if (d.kind !== "file" || !d.path) throw new Error("Only saved files can be in propose mode.");
-    return proposeText(d as Doc & { path: string }, result(insertText(d.text, text, position, int(args, "line"))), str(args, "reason"));
+    return proposeText(d as Doc & { path: string }, result(insertText(d.text, text, position, int(args, "line"))), str(args, "reason"), { turn: str(args, "_turn") });
   }
   if (position === "cursor") {
     const h = getEditor(d.id, d.view);
     if (!h || useDocuments.getState().activeId !== d.id) throw new Error("'cursor' needs the target document to be the active tab. Use open_document first, or another position.");
-    const reason = d.path ? str(args, "reason")?.trim() : undefined;
-    const editId = reason ? newEditId() : null;
-    withOrigin(editId ? `a:${editId}` : "agent", () => h.insertAtCursor(text));
+    const noted = editNote(d, args);
+    // Typing not yet reported is the user's; the insertion is the agent's and reported at once.
+    h.flush();
+    withOrigin(`a:${noted.id}`, () => h.insertAtCursor(text));
     await sleep(60);
-    if (editId && reason && d.path) await recordAgentReason(d.path, editId, reason);
+    await noted.store();
     return `Inserted at the cursor in ${docRef(d)}.`;
   }
   const next = result(insertText(d.text, text, position, int(args, "line")));
-  const reason = d.path ? str(args, "reason")?.trim() : undefined;
-  const editId = reason ? newEditId() : null;
-  await applyDocText(d, next, editId ? `a:${editId}` : "agent");
-  if (editId && reason && d.path) await recordAgentReason(d.path, editId, reason);
+  const noted = editNote(d, args);
+  await applyDocText(d, next, `a:${noted.id}`);
+  await noted.store();
   return `Inserted text (${position}) in ${docRef(d)}. The document now has ${lineCount(useDocuments.getState().docs.find((x) => x.id === d.id)!.text)} lines.`;
 };
 

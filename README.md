@@ -15,24 +15,25 @@ that matter most can only be changed with your approval.
 
 ![Demo of AMark](docs/media/demo.gif)
 
-**Review.** Pending changes in three colours: yours, the agent's (with its reason, if it gave one)
-and those made outside AMark.
+**Review.** In a review every pending change is tagged in the text as yours, the agent's or made
+outside AMark. Its card stands in the margin beside the line, with the agent's reason if it gave one,
+and the bar above the document counts what is left to decide.
 
-![A document with changes marked by origin and the review drawer open](docs/media/review.png)
+![A document with tagged changes, the review bar and change cards in the margin](docs/media/review.png)
 
-**Comments.** Threads anchored to text and stored in the file itself.
+**Comments.** Threads anchored to text, shown in the margin and stored in the file itself.
 
-![A document with comment cards beside the text](docs/media/comments.png)
+![A document with comment threads in the margin](docs/media/comments.png)
 
-**Consent.** The agent drives the browser panel; an action that needs you waits on a card that names
-its target, which is also outlined in the page.
+**Consent.** The agent drives the browser in the side pane; an action that needs you waits on a card
+under the page that names its target, which is also outlined in the page.
 
-![The browser panel next to an agent chat with an approval card waiting](docs/media/consent.png)
+![A web page in the side pane with its target outlined and an approval card under it](docs/media/consent.png)
 
 **Sources.** A claim taken from the web carries a footnote with an exact quote, checked against the
 captured page.
 
-![A document with verified citations, the sources list and the captured page](docs/media/sources.png)
+![A document with one verified and one missing citation beside the captured page with the quote marked](docs/media/sources.png)
 
 The demo and the screenshots are of the real app with made-up sample content. In them a scripted
 stand-in plays the agent, so that no model or account was involved. The demo's captions were added
@@ -45,32 +46,40 @@ after recording.
   original text.
 - Tabs, drafts, file tree, find and replace, folder search, outline, heading links, front matter,
   images, Mermaid and KaTeX, focus and typewriter modes, light and dark themes.
+- One window: files, search, outline and versions on the left; the document; a margin for review and
+  comments; one side pane for Chat, Web and Sources. In a narrow window the tree closes and the
+  margin shrinks to a strip of markers before the text is squeezed.
 - Export to `.docx` and HTML (needs pandoc) and PDF (needs pandoc and typst).
 
 **Review and history**
-- Changes against a baseline, each attributed to *You*, *Agent* or *Outside AMark*; accept or reject
-  one at a time or all at once.
+- Changes against a baseline, each attributed to *You*, *Agent* or *Outside AMark* by a tag and an
+  underline style; accept or reject one at a time, a block at a time or all at once, with Undo.
+- You can ask the agent about a single change from its card. Files with something left to decide are
+  listed under *To review*.
 - Writes by other programs are merged with what you have typed; a conflict keeps your text until you
   choose.
 - Saved versions, restore, git history and blame, commit of the current file.
 - Comments and replies kept in the file as HTML comments (`<!--amark: ...-->`).
 
 **Agents**
-- A chat panel that runs your own coding agent: **Claude Code**, **Codex** or **Gemini CLI**
-  (experimental). Whichever you choose, the chat, the approval cards, the tools and the rules are
-  the same. The agent can work with documents, comments, review, versions, git and the browser
-  panel through a local MCP server.
+- A chat that runs your own coding agent: **Claude Code**, **Codex** or **Gemini CLI**
+  (experimental). It is one line under the document, or the whole conversation in the side pane.
+  Whichever agent you choose, the chat, the approval cards, the tools and the rules are the same.
+  The agent can work with documents, comments, review, versions, git and the browser through a local
+  MCP server.
 - Reading, read-only commands inside the open folder, web searches and visible edits to documents
   you are working with run without a question. Other shell commands, other file writes, clicks
-  and typing in web pages and accepting changes ask first.
+  and typing in web pages and accepting changes ask first. A request waits in one place, next to the
+  page it is about or at the top of the margin.
 - Per-file edit modes (`direct`, `audit`, `propose`, `comment`), proposals you approve by clicking,
   and a Claude Code hook and git pre-commit check for agents working outside AMark.
 
 **Web and sources**
-- A built-in browser panel (native `WKWebView`) with tabs, find in page, downloads and sign-in
-  prompts.
+- A built-in browser (native `WKWebView`) in the side pane, with tabs, find in page, downloads and
+  sign-in prompts.
 - Captured pages and citation footnotes with a deterministic quote check (no model involved) and
-  re-checks that notice when a page changes.
+  re-checks that notice when a page changes. The Sources list shows each citation as verified,
+  missing, changed or gone.
 
 ## Install
 
@@ -127,8 +136,8 @@ your `PATH`.
 
 ### Edit modes
 
-Rules live in `.amark/policy.toml` in your project; keys are paths or globs. The **Agent** menu in
-the toolbar changes a file's mode.
+Rules live in `.amark/policy.toml` in your project; keys are paths or globs. The **Agent** menu at
+the right of the formatting bar (also **Review > Agent Mode**) changes a file's mode.
 
 ```toml
 "CLAUDE.md"    = "propose"
@@ -138,7 +147,7 @@ the toolbar changes a file's mode.
 
 | Mode | The agent may | You review |
 | --- | --- | --- |
-| `direct` (default) | write | afterwards, in the review drawer |
+| `direct` (default) | write | afterwards, in the review margin |
 | `audit` | write and commit | the commits since you last reviewed, commit by commit |
 | `propose` | only propose (`propose_edit`, `amark propose`) | a proposal with a reason; **Accept** writes the file |
 | `comment` | only add comments and replies | the comments |
@@ -219,12 +228,12 @@ SQLite for local state. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status and limitations
 
-AMark is a working personal project, version 0.1.1. Current state is in
+AMark is a working personal project, version 0.2.0. Current state is in
 [docs/STATUS.md](docs/STATUS.md), the milestone log in [docs/DEVLOG.md](docs/DEVLOG.md).
 
 - macOS only (Apple Silicon builds). No auto-update, no crash reporting.
 - One window and one editor pane. English interface only. No drawing (whiteboard) blocks.
-- Browser panel: no developer tools; pages never get camera, microphone, location or notifications;
+- Browser: no developer tools; pages never get camera, microphone, location or notifications;
   the agent's page snapshot does not include frames from other sites; popups open as tabs without
   `window.opener`, so some sign-in flows fail.
 - The agent's clicks and keys are real events when the tab is visible and unobstructed, and are
@@ -232,8 +241,8 @@ AMark is a working personal project, version 0.1.1. Current state is in
 - Source capture reads a page's main document only: no frames, shadow trees, PDFs or canvases.
 - A chat keeps the folder it was started in. Permissions given with "Always" are forgotten when
   AMark quits.
-- In the Formatted view, review highlights can in rare cases sit a few characters off; the list and
-  the Source view are exact.
+- In the Formatted view, review highlights can in rare cases sit a few characters off; the margin
+  cards and the Source view are exact.
 - A new comment that would partly overlap another is trimmed to nest inside it.
 - Export: PDF needs typst; raw HTML is kept (sanitised) in HTML export and dropped from `.docx` and
   PDF.

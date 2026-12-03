@@ -125,8 +125,20 @@ fn git_enabled(host: &Host, cwd: &std::path::Path) -> bool {
     !elsewhere && super::shell::repository_top(cwd) && std::fs::canonicalize(cwd).is_ok_and(|root| crate::git::is_trusted(&host.db().conn(), &root.display().to_string()))
 }
 
-/// The outline around the element a waiting card is about; it goes when the card is answered or
-/// the wait is dropped.
+/// What the label beside a marked element says the agent wants to do, as one of the script's own
+/// words (`agent.js`): nothing of the call itself is written into the page.
+fn wanted_action(tool_name: &str) -> &'static str {
+    match tool_name.strip_prefix("mcp__amark__") {
+        Some("browser_click") => "click",
+        Some("browser_type") => "type",
+        Some("browser_select") => "select",
+        Some("browser_press") => "press",
+        _ => "use",
+    }
+}
+
+/// The outline around the element a waiting card is about, and the label beside it; they go when
+/// the card is answered or the wait is dropped.
 struct Outline {
     host: Host,
     tab: u32,
@@ -134,9 +146,9 @@ struct Outline {
 }
 
 impl Outline {
-    async fn start(host: &Host, tab: u32, r#ref: &str) -> Option<Outline> {
+    async fn start(host: &Host, tab: u32, r#ref: &str, action: &str) -> Option<Outline> {
         let id = uuid::Uuid::new_v4().to_string();
-        host.mark(tab, r#ref, &id).await.then(|| Outline { host: host.clone(), tab, id })
+        host.mark(tab, r#ref, &id, action).await.then(|| Outline { host: host.clone(), tab, id })
     }
 }
 
@@ -233,6 +245,9 @@ impl AgentManager {
 
     fn emit_status(&self, host: &Host, session_id: &str, phase: Phase) {
         host.emit("agent://status", json!({"sessionId": session_id, "status": phase.as_str()}));
+        if phase == Phase::Idle {
+            host.turn_ended(session_id);
+        }
     }
 
     fn emit_session(&self, host: &Host, session_id: &str) {
@@ -260,6 +275,13 @@ impl AgentManager {
         if let Some(p) = self.approvals.allowing(session_id, &crate::mcp::policy::site_rule(site)) {
             self.mutate(host, session_id, |r| r.mark_allowed(call, tool_name, input, used(p)));
         }
+    }
+
+    /// Names the turn a chat is on: the chat and the user message that started it. Edits and
+    /// proposals of one turn carry the same name, so the margin can relate them across files.
+    pub fn turn_name(&self, host: &Host, session_id: &str) -> Option<String> {
+        let seq = self.with_rt(host, session_id, |rt| rt.reducer.items.iter().rev().find(|i| i.kind == super::items::ItemKind::User).map(|i| i.id)).ok()??;
+        Some(format!("{session_id}:{seq}"))
     }
 
     /// Is the agent working on a turn nobody asked to stop?
@@ -934,10 +956,10 @@ impl AgentManager {
         card.allow_turn = turn.is_some();
         card.turn_scope = until_turn.as_ref().map(|(words, _)| words.clone());
         let offer = Offer { always, turn, until_turn: until_turn.map(|(_, scope)| scope) };
-        let waiting = target.as_ref().map(|t| host.agent_uses(t.target.tab, crate::browser::AgentUse::Waiting));
+        let waiting = target.as_ref().map(|t| host.agent_uses(t.target.tab, crate::browser::AgentUse::Waiting, Some(session_id)));
         // The user sees in the page what the card is about, for as long as it waits.
         let outline = match bound.as_ref().and_then(|b| b.element.as_ref().map(|e| (b.tab, e.r#ref.as_str()))) {
-            Some((tab, r#ref)) if !r#ref.is_empty() => Outline::start(host, tab, r#ref).await,
+            Some((tab, r#ref)) if !r#ref.is_empty() => Outline::start(host, tab, r#ref, wanted_action(tool_name)).await,
             _ => None,
         };
         // A file-writing call is approved for the file the card names (`cards::WriteBinding`).
@@ -1007,7 +1029,7 @@ impl AgentManager {
             why: Some(format!("you have not let the agent read {site} in this chat, and the browser panel shares your sign-ins between tabs")),
             ..Default::default()
         };
-        let waiting = host.agent_uses(tab, crate::browser::AgentUse::Waiting);
+        let waiting = host.agent_uses(tab, crate::browser::AgentUse::Waiting, Some(session_id));
         let answer = self.ask_to_read(host, session_id, call, tool_name, input, site, card).await;
         drop(waiting);
         answer

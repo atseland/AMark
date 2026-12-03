@@ -17,9 +17,11 @@ interface PolicyState {
   auditCounts: Record<string, number>;
   /** Git features are not enabled for the open folder's repository (no counts then). */
   auditUntrusted: boolean;
+  /** Moves on whenever modes may have changed: whoever shows them for closed files asks again. */
+  generation: number;
 }
 
-export const usePolicy = create<PolicyState>(() => ({ byPath: {}, auditCounts: {}, auditUntrusted: false }));
+export const usePolicy = create<PolicyState>(() => ({ byPath: {}, auditCounts: {}, auditUntrusted: false, generation: 0 }));
 
 export const MODES: Array<{ id: AgentMode; label: string; hint: string }> = [
   { id: "direct", label: "Direct", hint: "Agents write freely; you review each run's changes afterwards." },
@@ -91,6 +93,7 @@ export async function setMode(docId: string, mode: AgentMode): Promise<ModeInfo 
 }
 
 export async function refreshAllModes(): Promise<void> {
+  usePolicy.setState((s) => ({ generation: s.generation + 1 }));
   const docs = useDocuments.getState().docs.filter((d) => d.kind === "file" && d.path && d.status === "ready");
   await Promise.all(docs.map((d) => refreshMode(d.path!, d.text)));
 }

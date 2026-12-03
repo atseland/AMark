@@ -614,6 +614,12 @@
   var FLASH_ON = { outline: "3px solid rgb(133, 109, 188)", outlineOffset: "2px", boxShadow: "0 0 0 7px rgba(133, 109, 188, 0.4)" };
   var FLASH_OFF = { outline: "3px solid rgba(133, 109, 188, 0)", outlineOffset: "2px", boxShadow: "0 0 0 7px rgba(133, 109, 188, 0)" };
 
+  /** The user's "Reduce motion": nothing AMark draws in a page then moves or fades. */
+  var calm = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  function still() {
+    return !!(calm && calm.matches);
+  }
+
   /**
    * Outlines the element the agent is about to use, for the user watching. An animation changes no
    * attribute, node or layout: the page's DOM, hit testing and the text a snapshot reads stay.
@@ -623,7 +629,7 @@
     bringIntoView(el);
     if (typeof el.animate !== "function") return { flashed: false };
     var held = Object.assign({ offset: 0.7 }, FLASH_ON);
-    el.animate([FLASH_ON, held, FLASH_OFF], { duration: FLASH_MS });
+    el.animate(still() ? [FLASH_ON, FLASH_ON] : [FLASH_ON, held, FLASH_OFF], { duration: FLASH_MS });
     return { flashed: true };
   }
 
@@ -1064,12 +1070,44 @@
       });
     });
     if (typeof MutationObserver === "function") {
-      p.observer = new MutationObserver(function () {
-        p.mutated = true;
+      p.observer = new MutationObserver(function (records) {
+        if (records.some(pagesOwn)) p.mutated = true;
       });
       p.observer.observe(el.ownerDocument.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
     }
     probeState = p;
+  }
+
+  /**
+   * A change of the page. AMark's own writes to its label never get here: `own` takes them out of
+   * the observer's queue as they are made. So a record about the label is the page's doing (it
+   * hid, moved or removed it), and counts like any other change.
+   */
+  function pagesOwn() {
+    return true;
+  }
+
+  /**
+   * Runs `write`, a change AMark itself makes to its label, without the probe taking it for the
+   * page's. Mutation records queue up in order and scripts do not interleave: what is in the queue
+   * before `write` is the page's, and what `write` adds is about AMark's own nodes only.
+   */
+  function own(write) {
+    var o = probeState && probeState.observer;
+    if (o && o.takeRecords().some(pagesOwn)) probeState.mutated = true;
+    try {
+      write();
+    } finally {
+      if (o && o.takeRecords().some(function (r) { return !ownRecord(r); })) probeState.mutated = true;
+    }
+  }
+
+  /** Is this record only about AMark's label (its attributes, or its coming and going)? */
+  function ownRecord(record) {
+    if (record.type === "attributes") return ownNodes.has(record.target);
+    if (record.type !== "childList") return false;
+    var nodes = Array.prototype.concat.call(Array.prototype.slice.call(record.addedNodes), Array.prototype.slice.call(record.removedNodes));
+    return nodes.length > 0 && nodes.every(function (n) { return ownNodes.has(n); });
   }
 
   function editableValue(el) {
@@ -1081,7 +1119,7 @@
   function probe() {
     if (!probeState) return { armed: false };
     var p = probeState;
-    if (p.observer && p.observer.takeRecords().length) p.mutated = true;
+    if (p.observer && p.observer.takeRecords().some(pagesOwn)) p.mutated = true;
     return {
       armed: true,
       downOnTarget: p.downOnTarget,
@@ -1281,29 +1319,221 @@
   }
 
   var MARK_FRAMES = [FLASH_ON, { outline: "3px solid rgba(133, 109, 188, 0.45)", outlineOffset: "2px", boxShadow: "0 0 0 7px rgba(133, 109, 188, 0.12)" }, FLASH_ON];
-  /** id -> the running outline */
+  /** id -> the running outline and its label */
   var marks = new Map();
 
   function unmark(id) {
-    var running = marks.get(id);
-    if (running) {
+    var mark = marks.get(id);
+    if (mark) {
       marks.delete(id);
+      mark.stop();
+    }
+    return {};
+  }
+
+  /** The outline: pulsing, or with Reduce motion held still. Returns what cancels it. */
+  function outline(el) {
+    var running = still() ? el.animate([FLASH_ON, FLASH_ON], { duration: 1, fill: "forwards" }) : el.animate(MARK_FRAMES, { duration: 1600, iterations: Infinity });
+    return function () {
       try {
         running.cancel();
       } catch (e) {
         /* already gone */
       }
-    }
-    return {};
+    };
   }
 
-  /** Outlines the element an approval card is about for as long as the card waits (`unmark`).
-   * Like `flash` it is an animation only; unlike it, the page is not scrolled: nothing was allowed yet. */
-  function mark(ref, id) {
+  /** What the label beside a marked element says. Fixed words: nothing of the call goes into the page. */
+  var WANTS = { click: "agent wants to click", type: "agent wants to type", select: "agent wants to choose", press: "agent wants to press a key" };
+  /** The label elements AMark added: what AMark itself does to them is not a change of the page (`own`). */
+  var ownNodes = new WeakSet();
+  /** Every label on the page: `follow` of each. */
+  var labels = [];
+  /** A picture of the page is being taken: the labels are AMark's, not the page's, and stay out of it. */
+  var hintsHidden = false;
+  /** The pictures being taken now, by hold id: the labels come back when the last one is done. */
+  var hintsHolds = {};
+  var hintsNext = 0;
+  /** The label's own style, whole. Written anew whenever the page has touched it. */
+  var LABEL_STYLE = "all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important;user-select:none!important;-webkit-user-select:none!important;";
+  var LABEL_GAP = 11;
+
+  /** Where the element is in the top window's viewport, also from inside a frame. */
+  function placeOnScreen(el) {
+    var r = el.getBoundingClientRect();
+    var box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    var doc = el.ownerDocument;
+    while (doc && doc !== document) {
+      var frame = doc.defaultView && doc.defaultView.frameElement;
+      if (!frame) return null;
+      var f = frame.getBoundingClientRect();
+      var dx = f.left + frame.clientLeft;
+      var dy = f.top + frame.clientTop;
+      box = { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
+      doc = frame.ownerDocument;
+    }
+    return box;
+  }
+
+  /** A corner for a label of `w` by `h` that leaves the target (and its outline) free; null: none. */
+  function labelSpot(t, w, h, vw, vh) {
+    if (t.bottom <= 0 || t.right <= 0 || t.top >= vh || t.left >= vw) return null;
+    var middle = Math.min(Math.max((t.top + t.bottom - h) / 2, 0), Math.max(0, vh - h));
+    var along = Math.min(Math.max(t.left, 0), Math.max(0, vw - w));
+    if (t.right + LABEL_GAP + w <= vw) return { x: t.right + LABEL_GAP, y: middle };
+    if (t.bottom + LABEL_GAP + h <= vh) return { x: along, y: t.bottom + LABEL_GAP };
+    if (t.top - LABEL_GAP - h >= 0) return { x: along, y: t.top - LABEL_GAP - h };
+    if (t.left - LABEL_GAP - w >= 0) return { x: t.left - LABEL_GAP - w, y: middle };
+    return null;
+  }
+
+  /**
+   * "agent wants to click" beside the element. A hint for the user's eyes and nothing more: the
+   * question is answered in AMark's own window, never here. It takes no clicks (the page's own hit
+   * testing passes through it), holds no listener, never covers the element, and its words are in
+   * a closed shadow tree, which a snapshot and a capture do not read; a screenshot is taken without
+   * it (`hints`). The page can hide or remove it, but not keep it somewhere else: its whole style is
+   * written anew whenever the page touched it, and where it then stands is measured; a label that
+   * is not where AMark put it is taken away. Returns what takes it away.
+   */
+  function label(el, action) {
+    var host, text;
+    try {
+      host = document.createElement("div");
+      var shadow = host.attachShadow({ mode: "closed" });
+      text = document.createElement("span");
+      text.textContent = Object.prototype.hasOwnProperty.call(WANTS, action) ? WANTS[action] : "agent wants to use this";
+      var look = { display: "block", font: "600 11px/1.4 ui-monospace, Menlo, monospace", color: "#5a3ba6", background: "#ffffff", border: "1px solid #5a3ba6", borderRadius: "3px", padding: "1px 5px", whiteSpace: "nowrap" };
+      Object.assign(text.style, look);
+      shadow.appendChild(text);
+    } catch (e) {
+      return function () {};
+    }
+    var dropped = false;
+    var timer = null;
+    /** The style attribute as the browser wrote it back last time; anything else is the page's hand. */
+    var written = null;
+    var wanted = "";
+    var at = { x: 0, y: 0, shown: false };
+    /** The whole style, not single properties: a property the page added goes with it. */
+    function write(x, y, shown) {
+      at = { x: x, y: y, shown: shown };
+      var style = LABEL_STYLE + "left:" + x + "px!important;top:" + y + "px!important;display:" + (shown ? "block" : "none") + "!important;";
+      if (style === wanted && host.getAttribute("style") === written) return;
+      own(function () {
+        host.style.cssText = style;
+        if (host.getAttribute("aria-hidden") !== "true") host.setAttribute("aria-hidden", "true");
+      });
+      wanted = style;
+      written = host.getAttribute("style");
+    }
+    /** The label is gone for good (the outline stays): where it stands can no longer be vouched for. */
+    function drop() {
+      if (dropped) return;
+      dropped = true;
+      if (timer !== null) clearInterval(timer);
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+      var i = labels.indexOf(follow);
+      if (i >= 0) labels.splice(i, 1);
+      own(function () {
+        host.remove();
+      });
+    }
+    var near = function (a, b) {
+      return Math.abs(a - b) <= 1;
+    };
+    function follow() {
+      if (dropped) return;
+      // The page took it out, or put it somewhere else in its tree.
+      if (host.parentNode !== document.documentElement) return drop();
+      var t = el.isConnected ? placeOnScreen(el) : null;
+      if (hintsHidden || !t) return write(at.x, at.y, false);
+      write(at.x, at.y, true);
+      var size = host.getBoundingClientRect();
+      var spot = labelSpot(t, size.width, size.height, window.innerWidth, window.innerHeight);
+      if (!spot) return write(at.x, at.y, false);
+      var x = Math.round(spot.x);
+      var y = Math.round(spot.y);
+      write(x, y, true);
+      // With its whole style written anew it must stand exactly there. If it does not, the page
+      // moves it from outside (a transform or a filter on the root makes `fixed` mean something
+      // else), and a label that may stand over another element is worse than none.
+      var now = host.getBoundingClientRect();
+      var over = now.left < t.right && now.right > t.left && now.top < t.bottom && now.bottom > t.top;
+      if (!near(now.left, x) || !near(now.top, y) || !near(now.width, size.width) || !near(now.height, size.height) || over) drop();
+    }
+    host.setAttribute("data-amark-hint", "");
+    ownNodes.add(host);
+    own(function () {
+      document.documentElement.appendChild(host);
+    });
+    labels.push(follow);
+    follow();
+    if (dropped) return function () {};
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    // The page may move the element, or lay hands on the label, without a scroll.
+    timer = setInterval(follow, 400);
+    return drop;
+  }
+
+  /**
+   * Takes the labels out of sight for a picture of the page (`show: false`, which answers with the
+   * picture's `hold`), and puts them back (`show: true` with that `hold`) once every picture that hid
+   * them is done: two screenshots can be under way at once. Each hold is its own, so a picture that
+   * finishes late releases only itself, never another one still being taken (final re-check, 10).
+   */
+  function hints(show, hold) {
+    var id = null;
+    if (show) {
+      // Without a hold (an older caller): the oldest. A release of nothing hides nothing later.
+      var key = hold !== undefined && hold !== null ? String(hold) : Object.keys(hintsHolds)[0];
+      if (key !== undefined && hintsHolds[key] !== undefined) {
+        clearTimeout(hintsHolds[key]);
+        delete hintsHolds[key];
+      }
+    } else {
+      id = ++hintsNext;
+      var mine = String(id);
+      // Whoever hid them may never say when the picture is done (a call that timed out): each hold
+      // ends by itself 3 s after it began.
+      hintsHolds[mine] = setTimeout(function () {
+        delete hintsHolds[mine];
+        hintsHidden = Object.keys(hintsHolds).length > 0;
+        labels.slice().forEach(function (follow) {
+          follow();
+        });
+      }, 3000);
+    }
+    hintsHidden = Object.keys(hintsHolds).length > 0;
+    labels.slice().forEach(function (follow) {
+      follow();
+    });
+    return show ? { labels: labels.length } : { labels: labels.length, hold: id };
+  }
+
+  /** Outlines and labels the element an approval card is about for as long as the card waits
+   * (`unmark`). Unlike `flash` the page is not scrolled: nothing was allowed yet. */
+  function mark(ref, id, action) {
     var el = resolve(ref);
     unmark(id);
     if (typeof el.animate !== "function") return { marked: false };
-    marks.set(id, el.animate(MARK_FRAMES, { duration: 1600, iterations: Infinity }));
+    var stopOutline = outline(el);
+    var removeLabel = label(el, action);
+    // "Reduce motion" turned on or off while the card waits.
+    var again = function () {
+      stopOutline();
+      stopOutline = outline(el);
+    };
+    if (calm && calm.addEventListener) calm.addEventListener("change", again);
+    marks.set(id, {
+      stop: function () {
+        if (calm && calm.removeEventListener) calm.removeEventListener("change", again);
+        stopOutline();
+        removeLabel();
+      },
+    });
     return { marked: true };
   }
 
@@ -1315,7 +1545,10 @@
       return identify(a.ref, a.value);
     },
     mark: function (a) {
-      return mark(a.ref, a.id);
+      return mark(a.ref, a.id, a.action);
+    },
+    hints: function (a) {
+      return hints(a.show !== false, a.hold);
     },
     unmark: function (a) {
       return unmark(a.id);

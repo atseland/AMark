@@ -31,7 +31,7 @@ flowchart LR
 - Browser tabs are native child `WKWebView`s of the same window, placed over a placeholder element;
   the frontend reports its rectangle (`src-tauri/src/browser/mod.rs`,
   `src/features/browser/useSlotBounds.ts`). Native views paint above HTML, so while an overlay
-  covers the panel the view is hidden and a still image shown (`src/features/browser/overlay.ts`).
+  covers the page the view is hidden and a still image shown (`src/features/browser/overlay.ts`).
 - IPC is limited to the main webview twice over: the capability file names only that webview
   (`src-tauri/capabilities/default.json`), and the command handler rejects any other label
   (`browser::app_webview_only`). The CSP is in `src-tauri/tauri.conf.json`.
@@ -40,15 +40,60 @@ flowchart LR
 
 ```
 src/app/          App, the command bus (commands.ts), keymap.json, workspace persistence, quit flow
-src/stores/       zustand stores: documents, layout and panel fitting, folder, settings, ui
-src/features/*    editor, comments, review, versions, proposals, policy, sources, browser, chat,
-                  git, export, find, search, outline, sidebar, images, diagrams, math, settings, ...
+src/stores/       zustand stores: documents, layout and its fit rules, folder, settings, ui
+src/features/*    shell, margin, pane, agentline, editor, comments, review, versions, proposals,
+                  policy, sources, browser, chat, git, export, find, search, outline, sidebar,
+                  images, diagrams, math, settings, ...
 src/bridge/       handlers for the agent's tools and the CLI, with the policy gate and path scope
 src/lib/ipc.ts    typed wrappers around Tauri commands (a few features keep their own ipc.ts)
 ```
 
 A feature folder holds its UI, its store and its pure logic next to the tests. Menu, toolbar and
 shortcuts all go through `src/app/commands.ts`; `src/app/keymap.json` is the one list of keys.
+
+## The window
+
+`src/features/shell/Shell.tsx` lays out the window ([docs/design/m9/SPEC.md](docs/design/m9/SPEC.md)):
+
+```
+title bar   tabs with save state · "Waiting for you" · Sidebar, Margin, Web, Chat · view · Export
+rail | side panel    | document column              | review margin    | pane
+     | Files, Search | bars, page, toasts,          | lane of cards or | Chat | Web | Sources
+     | Outline,      | agent line                   | 56 px strip      | (one at a time)
+     | Versions      |                              |                  |
+status bar  path · agent mode and why · context · agent state
+```
+
+- **Fit rules** (`src/stores/layoutFit.ts`, pure) decide what is on screen and how wide. The
+  document is never given up: a chat in the pane goes back to its line first, then the tree closes,
+  then the margin becomes a strip, then a web or sources pane narrows and at last hides. The result
+  is computed, never saved, so panels return with the room. Focus mode (`shell/Focus.tsx`) leaves
+  the document, a title line and a status line, with the editors still mounted.
+- **Above the document** there are at most three bars (`shell/DocBars.tsx`): one notice
+  (`shell/notices.ts`), the review bar or the formatting bar (audit and propose bars stand with it),
+  and find.
+- **Review margin** (`src/features/margin/`). `review/items.ts` and `session.ts` make one list per
+  file (changes, proposals, conflict, comments), numbered by `review/ledger.ts`; tags in both
+  editors (`review/decor.ts`), cards, the review bar and "To review" are drawn from it.
+  `margin/groups.ts` decides which items share a card and `place.ts` where cards stand beside their
+  text. In the strip the selected card is a popover (`ItemPopover.tsx`).
+- **Pane** (`pane/Pane.tsx`). Only the tenant on screen is mounted.
+- **Agent line** (`agentline/AgentLine.tsx`) is a second view of the chat store; the draft of a
+  message lives in the composer store, so it moves with the conversation to the pane and back.
+
+**Requests.** Each waiting approval card has exactly one place, decided by a pure function of what
+is on screen (`chat/placement.ts`): under the page in the Web pane for a click, typing, choice, key
+or script about the tab shown there; otherwise the top of the margin, a marker on the strip that
+opens a popover, or in focus mode a popover under the title bar's chip. A place draws its cards only
+while it is on screen (`chat/requests.ts`, `RequestCards.tsx`), so a card that cannot be seen takes
+no keys.
+
+**Card guard** (`chat/cardGuard.ts`, `ApprovalCard.tsx`). An agent can change what is on screen (a
+tab switch, `set_panels`), so an answer already on its way must not land on another card. Every
+mouse press and key waits until the card has stood still for 500 ms; the keyboard also waits as long
+after focus came in. The card's rectangle is read each frame, and a change of the fit, the active
+browser tab or what `set_panels` shows restarts the wait. A popover registers as an overlay, so the
+native page gives way to it.
 
 ## Document model
 
@@ -81,10 +126,69 @@ accepted since, a saved version, or a git ref).
   baseline, so attribution survives a restart.
 - **Changes** (`changes.ts`, `diff.ts`) are hunks between baseline and current text at word,
   sentence or block grain, computed on the text without comment markers and mapped back.
+  When the provenance proves how the text came from the baseline (every removal, a replacement's
+  too, is a tombstone with the baseline text it removed; read back, the record gives the baseline
+  exactly), the changes are cut from that record: edits of different writers (agent edits with
+  different reasons too) stay separate even where they touch, each with exactly its own old and new
+  text. Otherwise the changes are the diff's, with all writers in their range ("mixed").
+  A tombstone also records the lanes of other writers' pending text a removal took out (`took`),
+  so such an edit is one change of both writers. A change the record cannot prove is `unproven`
+  ("Writer not known", never You). An editor's Undo / Redo never gives text to you (rule U): back to
+  a text seen before in the same baseline generation it gets the record that text had with every
+  `app` lane turned `unknown` (`service.ts`, `undoneLanes`, `lanes.ts` `withoutYou`; every change of
+  the baseline starts a generation; a text seen with two different records gets none; about 20 MB
+  of texts per document; the baseline itself has no changes); any other text it puts back is
+  attributed to the `unknown` lane. Nothing else writes as you without your typing either (round
+  7): a restored version is the agent call's edit or `unknown`, an Undo offer's text (citations) is
+  `unknown`, text that changed while the review loaded is `unknown`, an agent's insertion at the
+  cursor is reported by the Formatted editor at once under the agent's lane, and a decision's Undo
+  keeps your lanes only when the record is still what it was right after the decision
+  (`recordPrint`; else `withoutYou`). One writer's edit is
+  shown whole, as the record holds it (no second diff for display), so the changes shown are the
+  record's and each removal belongs to one change (`ownTombs`): a decision settles only its own
+  removals. The record's diff (`editHunks`) compares lines first and words only inside each block
+  of changed lines, so the word diff's budget is spent per block (48 rewritten paragraphs are 48
+  changes); both diffs anchor on lines and words that occur once on each side (`diffSeqAnchored`),
+  so a big rewrite does not swallow an untouched paragraph. An insertion or replacement of 60 characters or more by
+  anyone but you carries, for the card, how it differs from the baseline: the differences of the
+  plain diff (line, then word, as main cuts them) that overlap or touch it, all of them (the card
+  lists 12, "Show all N" the rest), clipped to the change's own range and writers (another writer's
+  characters are "…"); a smaller change too when those differences are more than the change itself
+  (`Change.inWords`, display only; never depends on the changes beside it; pieces render hidden and
+  direction characters as `⟨U+XXXX⟩`, isolated). What
+  is hidden as cosmetic depends on who wrote it (rule C, `hiddenAs`): a change by anyone but you
+  (agent, outside, Writer not known, mixed) only when it differs in spaces or tabs at line ends and
+  nothing else, no hard line break made or removed (`trailingSpaceOnly`); a change proven yours by
+  spacing and pure formatting: every character but spacing is a token, except `*` / `_` as
+  emphasis, backticks, link brackets and the marks that start a line (compared on their own);
+  invisible and direction characters are tokens; nothing in or beside code is cosmetic; and main's
+  rule (`normalizeCosmetic`) must agree too (`isCosmetic`, `cosmeticAt`, `code.ts`).
+  A footnote reference and its definition added by the same agent edit are decided together when
+  that is certain (`footnotes.ts`, from the parsed text; `Change.partners`). Footnotes never lock
+  the user out: a decision that leaves half a footnote is applied and says what it left
+  (`leftBehind`, "[^a] now has no definition"; a change's labels are read from the footnote marks
+  it is in, so a renamed label counts; references in code, indented code too, are not footnotes),
+  in the toast, the Undo offer and every agent answer, bulk and proposed ones included; where
+  accepting other changes that are nothing but footnote halves would make it whole, the card also
+  offers that ("Accept A1 and A2", `Change.joint`, counted on the marks; a definition is one the Markdown parser
+  finds; the card names the other half's writer, "A2 (Agent)"), says so before the click
+  and frames them with the selected change. Every decision carries fingerprints of the changes
+  shown (`decisionPrint`) and is refused when they changed meanwhile; Reject all checks against
+  the list captured when its dialog opened, and the agent's ids name the `list_changes` they came
+  from by a random token (`ch3-ab12@s1f…`); an id without one, or of a list AMark no longer
+  keeps, is refused. Decisions settle the lanes change by change
+  (`rejectWithLanes`, `acceptWithLanes`). The two rules this keeps, R1 (no text is shown as yours
+  without proof) and R2 (a decision touches only its own change), are written as checks in
+  `invariants.ts` and run by a fuzz test (`fuzz.test.ts`); R2 replays every change as one writer's
+  operation on the baseline, builds the baseline the decision must give on its own, and compares
+  the operations left with those before (spacing judged with the text around it).
 - **Accept** moves text into the baseline; **reject** puts the baseline text back through the editor,
   so it can be undone (`apply.ts`, `undo.ts`).
 - In the Formatted view the changes are decorations placed by aligning source offsets with the
   rendered text (`align.ts`, `formattedPlugin.ts`).
+- A review **opens** by itself when something undecided is somebody else's (`openRule.ts`). "Ask
+  about" a change sends an ordinary chat message with the change attached; the card reads its thread
+  back from the chat by a key made from the file and the change's identity (`ask.ts`).
 - **Audit mode** replays the commits since the last reviewed one and attributes each change to the
   commit that last touched it (`src-tauri/src/audit/mod.rs`, `src/features/review/audit.ts`).
 
@@ -152,7 +256,9 @@ and asks for its own tools through `SessionLink::approve`; both end in
 is bound to the element the card described and checked again right before the call runs.
 
 **Browser automation** (`src-tauri/src/browser/`). `agent.js` runs in an isolated content world,
-produces a text snapshot with element refs, and a ref never comes to mean another element. Clicks
+produces a text snapshot with element refs, and a ref never comes to mean another element. While a
+card waits it outlines the target and labels it; that is a hint in the page, and consent is only
+ever the card in AMark's own window. Clicks
 and keys are real `NSEvent`s where the target can be hit, otherwise emulated, and the result says
 which (`automation.rs`, `input.rs`, `events.rs`).
 

@@ -1,7 +1,6 @@
 import { ipc } from "../../lib/ipc";
-import { isPanelShown, useLayout } from "../../stores/layout";
+import { isPanelShown, PANEL_IDS, useLayout } from "../../stores/layout";
 import { useSettings } from "../../stores/settings";
-import { PANEL_IDS } from "../../stores/panelFit";
 
 /** Every check item of the View menu and whether it is on. */
 export function menuChecks(): Array<[string, boolean]> {

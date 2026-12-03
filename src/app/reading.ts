@@ -22,13 +22,24 @@ export function readingValue(key: ReadingKey, stored: unknown): number {
   return Math.round(Math.min(max, Math.max(min, stored)) * 100) / 100;
 }
 
+/**
+ * Width of the reading column in CSS px: 640 with the default settings (70 characters of 17 px text),
+ * and in proportion to both. The window's fit rules never squeeze it (stores/layoutFit.ts), so it is
+ * a number here and not a `ch` that only the page could resolve.
+ */
+export function readingWidth(prefs: ReadingPrefs): number {
+  const columns = readingValue("column_width", prefs.column_width);
+  const size = readingValue("body_font_size", prefs.body_font_size);
+  return Math.round((640 * columns * size) / (READING.column_width.fallback * READING.body_font_size.fallback));
+}
+
 export function readingVars(prefs: ReadingPrefs): Record<string, string> {
   const size = readingValue("body_font_size", prefs.body_font_size);
   const height = readingValue("line_height", prefs.line_height);
   const mono = size - 3; // monospace looks larger than the text face at the same size
   const px = (n: number) => `${Math.round(n)}px`;
   return {
-    "--measure": `${readingValue("column_width", prefs.column_width)}ch`,
+    "--measure": px(readingWidth(prefs)),
     "--text-body": px(size),
     "--lh-body": px(size * height),
     "--text-source": px(mono),

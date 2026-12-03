@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FormattedEditor } from "./FormattedEditor";
 import { getEditor } from "./formatCommands";
+import { currentOrigin } from "../review/origin";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,6 +55,8 @@ export interface Harness {
   view: EditorView;
   /** Everything the editor reported to `onChange`, in order. */
   reported: string[];
+  /** The review origin each report was made under (`currentOrigin()` at the time). */
+  origins: string[];
   /** Report pending edits now (what every save does first). */
   flush: () => void;
   /** The text the document would hold after the last report (the opening text if nothing was reported). */
@@ -71,7 +74,11 @@ export async function openFormatted(initial: string, opts: { settle?: number; do
   document.body.appendChild(host);
   const reported: string[] = [];
   const root = createRoot(host);
-  const onChange = (t: string) => reported.push(t);
+  const origins: string[] = [];
+  const onChange = (t: string) => {
+    reported.push(t);
+    origins.push(currentOrigin());
+  };
   await act(async () => {
     root.render(createElement(FormattedEditor, { docId, value: initial, visible: true, onChange }));
   });
@@ -83,6 +90,7 @@ export async function openFormatted(initial: string, opts: { settle?: number; do
   return {
     view: handle.pmView(),
     reported,
+    origins,
     flush: () => handle.flush(),
     text: () => (reported.length ? reported[reported.length - 1]! : initial),
     applyText: (md) => handle.applyText(md),

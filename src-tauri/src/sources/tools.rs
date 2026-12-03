@@ -2,7 +2,6 @@
 //! page (`mcp::policy`): a capture the user made of a signed-in page is not the agent's to read
 //! just because it is stored.
 
-use super::capture::capture_tab;
 use super::check::{citation_status, compare, CitationStatus};
 use super::citations;
 use super::grant::{self, Need};
@@ -93,8 +92,9 @@ fn describe(store: &Store, s: &Source, max_chars: usize, may_read: &dyn Fn(&str)
     Ok(out)
 }
 
-pub async fn capture_source(app: &AppHandle, tab: Option<u32>, may_read: MayRead) -> Result<Value, String> {
-    let source = capture_tab(app, tab, CapturedBy::Agent, may_read.clone()).await?;
+/// `session`: the chat that asked, whose turn's end takes the tab's mark.
+pub async fn capture_source(app: &AppHandle, tab: Option<u32>, may_read: MayRead, session: Option<&str>) -> Result<Value, String> {
+    let source = super::capture::capture_tab_for(app, tab, CapturedBy::Agent, may_read.clone(), session).await?;
     Ok(Value::String(describe(&store(), &source, CAPTURE_EXCERPT, may_read.as_ref())?))
 }
 

@@ -13,8 +13,10 @@ import { makeCmOutlineNav } from "../outline/cmOutline";
 import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import "../find/find.css";
 import { sourceLinkClicks } from "../links/clicks";
+import { followSourceLink } from "../links/keyFollow";
 import { cmCaretAtPoint } from "./dropPoint";
-import { detectEol, fromEditor, toEditor, type Eol } from "./eol";
+import { detectEol, documentOffset, fromEditor, toEditor, type Eol } from "./eol";
+import { useDocuments } from "../../stores/documents";
 import { highlight, monoMetrics } from "./highlight";
 import { chain, registerSourceReview, sourceReviewExtensions } from "../review/install";
 import { imagePasteDropExtension } from "../images/cmImages";
@@ -23,7 +25,9 @@ import { writingExtension } from "../writing/cmWriting";
 import { citationSourceExtension } from "../sources/sourceMarks";
 import { sourceLinkAt, sourceLinkSpec } from "../links/sourceLink";
 import { useSettings } from "../../stores/settings";
+import { useCursor } from "../shell/cursor";
 import { mainKey } from "../../app/keymap";
+import { withOrigin } from "../review/origin";
 
 interface Props {
   docId: string;
@@ -145,6 +149,7 @@ export function SourceEditor({ docId, value, visible, lineNumbers: showLines, on
             fmtKey("bullet_list", { type: "bullet" }),
             fmtKey("quote", { type: "quote" }),
             fmtKey("code_block", { type: "codeblock" }),
+            { key: mainKey("follow_link"), run: () => followSourceLink(docId) },
             { key: mainKey("select_next_occurrence"), run: selectNextOccurrence, preventDefault: true },
             { key: mainKey("select_all_occurrences"), run: selectSelectionMatches, preventDefault: true },
             indentWithTab,
@@ -152,7 +157,19 @@ export function SourceEditor({ docId, value, visible, lineNumbers: showLines, on
             ...defaultKeymap,
           ]),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) onChangeRef.current(fromEditor(u.state.doc.toString(), eol.current));
+            if (u.docChanged) {
+              const text = fromEditor(u.state.doc.toString(), eol.current);
+              // What the editor's own Undo / Redo puts back can be anyone's text (from outside, an
+              // agent's): the review does not take it as yours (round 3, item 8).
+              const history = u.transactions.some((t) => t.isUserEvent("undo") || t.isUserEvent("redo"));
+              if (history) withOrigin("unknown", () => onChangeRef.current(text));
+              else onChangeRef.current(text);
+            }
+            if (u.selectionSet || u.docChanged) {
+              const head = u.state.selection.main.head;
+              const line = u.state.doc.lineAt(head);
+              useCursor.getState().set(docId, line.number, head - line.from + 1);
+            }
             if (document.visibilityState === "hidden") queueSyncMeasure();
           }),
         ],
@@ -185,6 +202,12 @@ export function SourceEditor({ docId, value, visible, lineNumbers: showLines, on
         return true;
       },
       focus: () => view.focus(),
+      occurrences: (which) => void (which === "all" ? selectSelectionMatches(view) : selectNextOccurrence(view)),
+      cursorOffset: () => {
+        const text = useDocuments.getState().docs.find((d) => d.id === docId)?.text;
+        if (text === undefined || toEditor(text) !== view.state.doc.toString()) return null;
+        return documentOffset(text, view.state.selection.main.to);
+      },
       undo: () => void undo(view),
       redo: () => void redo(view),
       applyText: (text) => {

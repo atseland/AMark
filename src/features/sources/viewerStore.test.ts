@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
-import { useLayout } from "../../stores/layout";
+import { isPanelShown, useLayout } from "../../stores/layout";
 import { handleModL, registerAddressInput, routeBrowserFind, EMPTY_NAV, useBrowser, useBrowserFind } from "../browser/store";
 import { startSourceViewer } from "./start";
 import { fakeCommands, QUOTE, recheckResult, source, TEXT, type Commands } from "./testSources";
@@ -51,7 +51,7 @@ afterEach(() => stop());
 describe("opening the viewer", () => {
   it("shows the browser panel, loads the source and finds the quote", async () => {
     await opened();
-    expect(useLayout.getState().browser.visible).toBe(true);
+    expect(isPanelShown("browser")).toBe(true);
     expect(viewer().source?.id).toBe(ID);
     expect(viewer().text).toBe(TEXT);
     const range = viewer().quote!.range!;
@@ -139,15 +139,72 @@ describe("closing the viewer", () => {
 });
 
 describe("open live page", () => {
-  it("opens a new tab with a text fragment of the page's own words, then closes", async () => {
+  it("opens a new tab with a text fragment of the page's own words, and shows it as the live side", async () => {
     await opened();
     const url = "https://example.org/notes/#:~:text=Version%201.0%20shipped%20in%20March%202019.";
     expect(livePageUrl(viewer())).toBe(url);
+    backend({ browser_tab_new: () => 7 });
     await viewer().openLive();
     const order = tauri.invoke.mock.calls.map(([c]) => c).filter((c) => c === "browser_tab_new" || c === "browser_navigate");
     expect(order).toEqual(["browser_tab_new", "browser_navigate"]);
-    expect(called("browser_navigate")).toEqual([{ input: url }]);
+    // Into the tab made for it, by its id, whatever tab is active by then (review L3).
+    expect(called("browser_navigate")).toEqual([{ input: url, tab: 7 }]);
+    expect(viewer().request).not.toBeNull();
+    expect(viewer().mode).toBe("live");
+    viewer().showCopy();
+    expect(viewer().mode).toBe("copy");
+  });
+
+  it("round 2, 7: a tab switch while the live tab is being opened takes the source bar away", async () => {
+    await opened();
+    let made!: (id: number) => void;
+    backend({ browser_tab_new: () => new Promise<number>((r) => (made = r)) });
+    const going = viewer().openLive();
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    // Meanwhile another tab (an agent's switch, or the user's) is brought forward.
+    useBrowser.setState({ nav: nav(3) });
+    made(7);
+    await going;
     expect(viewer().request).toBeNull();
+  });
+
+  it("round 2, 7: the bar also goes when the new tab came forward and another followed it during the opening", async () => {
+    await opened();
+    let made!: (id: number) => void;
+    backend({ browser_tab_new: () => new Promise<number>((r) => (made = r)) });
+    const going = viewer().openLive();
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    useBrowser.setState({ nav: nav(7) });
+    useBrowser.setState({ nav: nav(1) });
+    made(7);
+    await going;
+    expect(viewer().request).toBeNull();
+  });
+
+  it("final re-check, 7: the bar goes after a switch away and back to the tab from before", async () => {
+    await opened();
+    let made!: (id: number) => void;
+    backend({ browser_tab_new: () => new Promise<number>((r) => (made = r)) });
+    const going = viewer().openLive();
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    useBrowser.setState({ nav: nav(3) });
+    useBrowser.setState({ nav: nav(1) });
+    made(7);
+    await going;
+    expect(viewer().request).toBeNull();
+  });
+
+  it("round 2, 7: the bar stays when the new tab is the one that came forward", async () => {
+    await opened();
+    let made!: (id: number) => void;
+    backend({ browser_tab_new: () => new Promise<number>((r) => (made = r)) });
+    const going = viewer().openLive();
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    useBrowser.setState({ nav: nav(7) });
+    made(7);
+    await going;
+    expect(viewer().request).not.toBeNull();
+    expect(viewer().mode).toBe("live");
   });
 
   it("widens a quote cut inside a word, and uses the citation's quote when the capture lacks it", async () => {

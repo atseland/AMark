@@ -83,7 +83,7 @@
 }
 .milkdown .ProseMirror sup.amark-cite-ref::after {
   content: attr(data-cite-n);
-  font-size: 11px;
+  font-size: 12px;
 }
 .milkdown .ProseMirror sup.amark-cite-ref::before,
 .milkdown .ProseMirror dl.amark-cite-def > dt::before,
@@ -109,7 +109,7 @@
 }
 .milkdown .ProseMirror dl.amark-cite-def > dt::before {
   margin-right: 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .milkdown .ProseMirror dl.amark-cite-def > dt::after {
   content: var(--cite-n);

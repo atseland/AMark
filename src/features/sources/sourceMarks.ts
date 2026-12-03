@@ -1,9 +1,9 @@
 /**
  * Source view: the `[^amark-…]` tokens of citations carry a status mark. A click on one (reference
- * or the start of its definition) opens the source viewer; the caret is placed as usual. After an
+ * or the start of its definition), or Enter with the caret inside it, opens the source viewer; the caret is placed as usual. After an
  * edit the marks move with the text and are re-read a moment later (longer for large documents).
  */
-import { StateEffect, type Extension, type Range } from "@codemirror/state";
+import { Prec, StateEffect, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { scanCitations } from "./citations";
 import { markOf, openCitation } from "./marks";
@@ -29,8 +29,10 @@ class Dot extends WidgetType {
     s.className = `cm-cite-dot amark-cite-${this.status}`;
     s.dataset.cite = this.label;
     s.title = this.title;
-    s.setAttribute("role", "img");
-    s.setAttribute("aria-label", `Citation ${this.status}`);
+    s.setAttribute("role", "button");
+    s.tabIndex = 0;
+    s.setAttribute("aria-label", `Citation ${this.status}: open the captured copy`);
+    s.setAttribute("aria-keyshortcuts", "Enter");
     return s;
   }
   ignoreEvent() {
@@ -104,6 +106,29 @@ export function citationSourceExtension(): Extension {
     },
     { decorations: (v) => v.decorations },
   );
+  /** The citation Enter means: the mark that has the keyboard, or the reference the caret is inside. */
+  const entered = (e: KeyboardEvent, view: EditorView) => {
+    const dot = (e.target as Element | null)?.closest?.(".cm-cite-dot[data-cite]");
+    // The dot is a button: Space presses it too.
+    if ((e.key !== "Enter" && !(e.key === " " && dot)) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return undefined;
+    const list = () => scanCitations(view.state.doc.toString());
+    if (dot) return list().find((c) => c.label === dot.getAttribute("data-cite"));
+    const { main } = view.state.selection;
+    if (!main.empty) return undefined;
+    // Strictly inside the token: at its edges Enter starts a new line as it always does.
+    return list().find((c) => [c.defLabel, ...c.refs].some((r) => main.head > r.from && main.head < r.to));
+  };
+  const keys = Prec.highest(
+    EditorView.domEventHandlers({
+      keydown(e, view) {
+        const c = entered(e, view);
+        if (!c) return false;
+        e.preventDefault();
+        openCitation(c);
+        return true;
+      },
+    }),
+  );
   const clicks = EditorView.domEventHandlers({
     click(e, view) {
       if (e.button !== 0 || e.metaKey || e.altKey || e.shiftKey || !view.state.selection.main.empty) return false;
@@ -113,5 +138,5 @@ export function citationSourceExtension(): Extension {
       return false;
     },
   });
-  return [marks, clicks];
+  return [marks, keys, clicks];
 }

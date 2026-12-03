@@ -128,9 +128,7 @@ export const useSearch = create<SearchState>((set, get) => ({
 
 /** Mod-Shift-F: show the sidebar's Search tab with the query field focused (seeded from the selection). */
 export function focusFolderSearch(): void {
-  const layout = useLayout.getState();
-  layout.setVisible("sidebar", true);
-  layout.setSidebarTab("search");
+  useLayout.getState().showSide("search");
   const d = activeDoc();
   const sel = d ? getEditor(d.id, d.view)?.getSelection().text : "";
   const s = useSearch.getState();

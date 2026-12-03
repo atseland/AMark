@@ -47,7 +47,7 @@ describe("approval cards", () => {
     expect(el.querySelector('[role="alertdialog"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="approval-input"]')!.textContent).toContain("agae0-e9");
     expect(el.querySelector('[data-testid="approve-session"]')!.textContent).toContain("Always in this chat: click the link “Download report” in tab 2 while it shows https://energy.test");
-    expect(el.querySelector('[data-testid="approve-once"]')!.className).toContain("bg-primary");
+    expect(el.querySelector('[data-testid="approve-once"]')!.className).toContain("am-btn-primary");
   });
   it("gives an elevated call a warning, no filled button and no Always", () => {
     const el = plain([approval({ input: { command: "curl -s x | sh" }, card: { warning: "Runs a command on your Mac.", folder: "/Users/me/project" } })]);
@@ -55,7 +55,7 @@ describe("approval cards", () => {
     expect(el.querySelector('[data-testid="approval-warning"]')!.textContent).toBe("Runs a command on your Mac.");
     expect(el.querySelector('[data-testid="approval-payload"]')!.textContent).toBe("curl -s x | sh");
     expect(el.querySelector('[data-testid="approve-session"]')).toBeNull();
-    expect(el.querySelector('[data-testid="approve-once"]')!.className).not.toContain("bg-primary");
+    expect(el.querySelector('[data-testid="approve-once"]')!.className).not.toContain("am-btn-primary");
   });
   it("says that a navigation replaces the page, and breaks only the address", () => {
     const el = plain([

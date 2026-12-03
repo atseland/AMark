@@ -1,15 +1,13 @@
 /** Rows between the address bar and the page: sign-in prompt and downloads. They are rows, not
  * overlays, because the native page view paints above all HTML. */
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
 import { IconButton } from "../../components/IconButton";
 import { browserIpc, errorMessage, ipc, type BrowserAuth, type BrowserDownload } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 
 const report = (e: unknown) => useUi.getState().notify(errorMessage(e), "error");
-const row = "flex shrink-0 items-center gap-2 border-b border-line bg-panel px-3 py-1 text-[12px]";
-const button = "no-drag shrink-0 rounded border border-control px-2 py-0.5 text-[12px] text-fg hover:bg-hover";
-const primary = "no-drag shrink-0 rounded border border-transparent bg-primary px-2.5 py-0.5 text-[12px] font-medium text-primary-fg hover:opacity-90";
+const row = "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-app px-2.5 py-2 text-[12px]";
 
 /** The user types here and nowhere else: nothing is focused automatically, so keys meant for the
  * editor cannot end up in a page's password field. */
@@ -21,25 +19,24 @@ export function AuthPrompt({ auth }: { auth: BrowserAuth }) {
     setPassword("");
     void browserIpc.authRespond(auth.id, username, password).catch(report);
   };
-  const field = "h-7 min-w-0 flex-1 rounded border border-control bg-bg px-2 text-[13px] outline-none focus:border-accent";
+  const field = "h-7 min-w-0 flex-[1_1_8rem] rounded-md border border-control bg-bg px-2 font-mono text-[12px] outline-none focus:border-accent";
   return (
-    <form aria-label="Sign in" onSubmit={submit} className="flex shrink-0 flex-col gap-1.5 border-b border-line bg-panel px-3 py-2 text-[12.5px]">
+    <form aria-label="Sign in" onSubmit={submit} className="flex shrink-0 flex-col gap-1.5 border-b border-line bg-app px-2.5 py-2 text-[12px]">
       <div className="break-words">
-        <strong className="font-medium">
-          {auth.host}:{auth.port}
-        </strong>{" "}
-        asks you to sign in
-        {auth.realm && <span className="text-muted"> (“{auth.realm}”)</span>}.
+        <strong className="font-semibold">
+          {auth.host}:{auth.port} asks you to sign in.
+        </strong>
+        {auth.realm && <span className="text-faint"> (“{auth.realm}”)</span>} <span className="text-faint">Type here yourself; the agent never sees this.</span>
       </div>
       {auth.insecure && <div className="text-danger">The connection is not encrypted: the password can be read on the way.</div>}
       {auth.failed && <div className="text-danger">The user name or password was not accepted.</div>}
       <div className="flex flex-wrap gap-1.5">
         <input value={username} onChange={(e) => setUsername(e.target.value)} aria-label="User name" placeholder="User name" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" className={field} />
         <input value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" placeholder="Password" type="password" autoComplete="off" className={field} />
-        <button type="submit" className={primary}>
+        <button type="submit" className="am-btn am-btn-primary no-drag bg-primary">
           Sign in
         </button>
-        <button type="button" className={button} onClick={() => void browserIpc.authRespond(auth.id, null, null).catch(report)}>
+        <button type="button" className="am-btn no-drag" onClick={() => void browserIpc.authRespond(auth.id, null, null).catch(report)}>
           Cancel
         </button>
       </div>
@@ -73,25 +70,23 @@ function Mark({ status }: { status: BrowserDownload["status"] }) {
 
 const statusText = (d: BrowserDownload) => `${STATUS[d.status]}${d.status === "failed" && d.detail ? `: ${d.detail}` : ""}`;
 
-/** A question gets its own lines, so that who asks is never cut off. */
-function DownloadQuestion({ d }: { d: BrowserDownload }) {
+/** A question gets its own lines, so that who asks is never cut off. `extra`: what stands at the end of its buttons. */
+function DownloadQuestion({ d, extra }: { d: BrowserDownload; extra?: ReactNode }) {
   return (
-    <li className={`${row} flex-wrap`}>
-      <div className="min-w-0 basis-full" title={`${d.path}\n${downloadOrigin(d)}`}>
-        <div className="break-words">
-          <span className="font-medium">{d.fileName}</span>
-          <span className="text-warning"> · {STATUS[d.status]}</span>
-        </div>
-        <div data-testid="download-origin" className="text-[11.5px] break-words text-muted">
+    <li className={row}>
+      <div className="min-w-0 basis-full break-words" title={`${d.path}\n${downloadOrigin(d)}`}>
+        <strong className="font-semibold">Download {d.fileName}?</strong>{" "}
+        <span data-testid="download-origin" className="text-faint">
           {downloadOrigin(d)}
-        </div>
+        </span>
       </div>
-      <button type="button" className={button} onClick={() => void browserIpc.downloadRespond(d.id, true).catch(report)}>
+      <button type="button" className="am-btn am-btn-primary no-drag" aria-label={`Save ${d.fileName}`} onClick={() => void browserIpc.downloadRespond(d.id, true).catch(report)}>
         Save
       </button>
-      <button type="button" className={button} onClick={() => void browserIpc.downloadRespond(d.id, false).catch(report)}>
-        Don’t save
+      <button type="button" className="am-btn no-drag" aria-label={`Cancel the download of ${d.fileName}`} onClick={() => void browserIpc.downloadRespond(d.id, false).catch(report)}>
+        Cancel
       </button>
+      {extra}
     </li>
   );
 }
@@ -100,7 +95,7 @@ function DownloadQuestion({ d }: { d: BrowserDownload }) {
 function DownloadRow({ d }: { d: BrowserDownload }) {
   const words = statusText(d);
   return (
-    <li data-testid="download-row" data-status={d.status} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-line bg-panel pr-1.5 pl-3 text-[12px]">
+    <li data-testid="download-row" data-status={d.status} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-line bg-app pr-1.5 pl-3 text-[12px]">
       <Mark status={d.status} />
       {d.byAgent && (
         <span className="flex shrink-0 text-[var(--rv-agent-fg)]" title="Started by the agent">
@@ -125,21 +120,34 @@ function DownloadRow({ d }: { d: BrowserDownload }) {
   );
 }
 
+/** Questions first. While one is asked, the other downloads are counted and shown on request. */
 export function Downloads({ downloads }: { downloads: BrowserDownload[] }) {
+  const [showEarlier, setShowEarlier] = useState(false);
   if (!downloads.length) return null;
   const done = downloads.filter(finished);
+  const questions = downloads.filter((d) => d.status === "waiting");
+  const others = downloads.filter((d) => d.status !== "waiting");
+  const listed = !questions.length || showEarlier;
+  const earlier = !!questions.length && !!others.length && (
+    <button type="button" data-testid="downloads-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)} className="no-drag ml-auto min-h-6 rounded px-1 text-faint underline-offset-2 hover:underline">
+      {others.length} earlier download{others.length === 1 ? "" : "s"}
+    </button>
+  );
   return (
     <div className="shrink-0">
-      {done.length > 1 && (
-        <div className="flex h-7 items-center gap-2 border-b border-line bg-panel pr-1.5 pl-3 text-[11.5px] text-muted">
+      {listed && done.length > 1 && (
+        <div className="flex items-center gap-2 border-b border-line bg-app py-0.5 pr-1.5 pl-3 text-[12px] text-faint">
           <span className="min-w-0 flex-1 truncate">{downloads.length} downloads</span>
-          <button type="button" data-testid="downloads-clear" title="Dismiss every finished download (the files stay)" className={button} onClick={() => done.forEach((d) => void dismiss(d.id))}>
+          <button type="button" data-testid="downloads-clear" title="Dismiss every finished download (the files stay)" className="am-btn no-drag" onClick={() => done.forEach((d) => void dismiss(d.id))}>
             Clear all
           </button>
         </div>
       )}
-      <ul aria-label="Downloads" className="max-h-36 overflow-y-auto">
-        {downloads.map((d) => (d.status === "waiting" ? <DownloadQuestion key={d.id} d={d} /> : <DownloadRow key={d.id} d={d} />))}
+      <ul aria-label="Downloads" className="max-h-44 overflow-y-auto">
+        {questions.map((d, i) => (
+          <DownloadQuestion key={d.id} d={d} extra={i === questions.length - 1 ? earlier : undefined} />
+        ))}
+        {listed && others.map((d) => <DownloadRow key={d.id} d={d} />)}
       </ul>
     </div>
   );

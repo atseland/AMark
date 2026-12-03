@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A18 No document open, with changed files</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./amark.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="win">
+<header class="tb">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<nav class="tabs" aria-label="Open documents">
+<button class="b ic q" aria-label="New document">+</button>
+</nav>
+<span class="sp"></span>
+<span class="mono mut">~/acme/specs</span>
+</header>
+<div class="body">
+<nav class="rail min" aria-label="Sidebar">
+<button class="on" aria-label="Files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2h6l4 4v8H3z"/></svg></button>
+<button aria-label="Search"><svg class="i" viewBox="0 0 16 16"><path d="M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0zM11 11l3 3"/></svg></button>
+<button aria-label="Outline"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M5 8h8M7 12h6"/></svg></button>
+<button aria-label="Versions"><svg class="i" viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 5v3l2 2"/></svg></button>
+</nav>
+<nav class="side" aria-label="Files" style="width: 264px">
+<div class="row"><span class="seg"><button class="on">All files</button><button>To review 3</button></span></div>
+<a class="f" href="#doc">AGENTS.md<span class="sp"></span><span class="tag">P</span></a>
+<a class="f" href="#doc">specs/retrieval.md<span class="sp"></span><b>10</b><span class="tag">D</span></a>
+<a class="f" href="#doc">specs/tools.md<span class="sp"></span><b>3</b><span class="tag">A</span></a>
+<a class="f" href="#doc">specs/evals.md<span class="sp"></span><b>2</b><span class="tag">P</span></a>
+<a class="f" href="#doc">.amark/policy.toml<span class="sp"></span><span class="tag">P</span></a>
+<div class="row h mut" style="margin-top: 10px">Changed files (git)</div>
+<a class="f" href="#doc"><span class="tag">M</span>specs/retrieval.md</a>
+<a class="f" href="#doc"><span class="tag">M</span>specs/tools.md</a>
+<a class="f" href="#doc"><span class="tag">A</span>specs/notes.md</a>
+<a class="f" href="#doc"><span class="tag">R</span>specs/eval.md → evals.md</a>
+<div class="mut" style="margin-top: auto">M modified · A added · R renamed · D deleted</div>
+</nav>
+<div class="center">
+<main class="docwrap" id="doc" style="display: flex; align-items: center; justify-content: center">
+<div style="width: 520px; display: flex; flex-direction: column; gap: 14px; font-size: 13px">
+<div style="font-size: 22px; font-weight: 700">3 specs are waiting for you</div>
+<button class="card" style="text-align: left"><span class="row mono h">specs/retrieval.md<span class="sp"></span><span class="tag ag">A 7</span><span class="tag yo">Y 2</span><span class="tag ou">O 1</span></span><span class="mut">10 changes · 1 not approved</span></button>
+<button class="card" style="text-align: left"><span class="row mono h">specs/tools.md<span class="sp"></span><span class="tag ag">A 2</span><span class="tag yo">Y 1</span></span><span class="mut">Audit: 2 new commits since you last reviewed</span></button>
+<button class="card" style="text-align: left"><span class="row mono h">specs/evals.md<span class="sp"></span><span class="tag ag">P 1</span><span class="tag er">1 conflict</span></span><span class="mut">1 proposal · changed outside AMark</span></button>
+<div class="row"><button class="b p">Start review<kbd>⌥⌘]</kbd></button><button class="b">New draft</button><button class="b">Open file…<kbd>⇧⌘O</kbd></button><button class="b">Open folder…</button></div>
+<div class="mut">Recent: <a href="#doc">AGENTS.md</a> · <a href="#doc">specs/retrieval.md</a></div>
+</div>
+</main>
+<section class="dock" aria-label="Agent" style="padding: 8px 16px">
+<div class="comp" style="padding: 5px 8px">
+<div class="row" style="flex-wrap: nowrap">
+<input type="text" aria-label="Message to agent" placeholder="Give the agent a task in this folder">
+<button class="b">Claude</button>
+<button class="b p">Send</button>
+</div>
+</div>
+</section>
+</div>
+</div>
+<footer class="sb"><span class="mono">~/acme/specs</span><span class="sp"></span><span>Review: 3 files · 15 undecided</span><span>Agent: idle</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /**
- * Git for the current file (the Versions drawer): state, stage / unstage / commit and blame. The
+ * Git for the current file (the Versions view): state, stage / unstage / commit and blame. The
  * rules (trust, edit policy, "only this file") live in Rust (`git/actions.rs`); here pending
  * typing is saved before git looks at the file, and the panel state is kept per path.
  */

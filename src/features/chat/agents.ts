@@ -56,7 +56,3 @@ export function agentChoices(providers: readonly AgentInfo[], planned: boolean):
 /** Development builds list the agents that are not built yet. */
 export const SHOW_PLANNED: boolean = import.meta.env.DEV && import.meta.env.MODE !== "test";
 
-/** An entry of the model picker as it reads in a chat of `agent`: Claude's as ever, others by name. */
-export function modelLabel(agent: AgentInfo, label: string): string {
-  return agent.id === "claude" ? label : `${agent.name}: ${label}`;
-}

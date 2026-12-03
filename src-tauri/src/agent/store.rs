@@ -154,6 +154,22 @@ pub fn item_upsert(db: &Db, session_id: &str, item: &Item) -> AppResult<()> {
     Ok(())
 }
 
+/// The chats in which a message of the user's carries `needle` (the key of something it was asked
+/// about), the most recently used first.
+pub fn sessions_mentioning(db: &Db, needle: &str) -> AppResult<Vec<String>> {
+    if needle.len() < 8 || needle.len() > 80 {
+        return Ok(vec![]);
+    }
+    let conn = db.conn();
+    let mut st = conn.prepare(
+        "SELECT s.id FROM agent_sessions s WHERE EXISTS
+           (SELECT 1 FROM agent_messages m WHERE m.session_id = s.id AND m.kind = 'user' AND instr(m.data, ?1) > 0)
+         ORDER BY s.updated_at DESC LIMIT 8",
+    )?;
+    let rows = st.query_map([needle], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 pub fn items_list(db: &Db, session_id: &str) -> AppResult<Vec<Item>> {
     let conn = db.conn();
     let mut st = conn.prepare("SELECT data FROM agent_messages WHERE session_id = ?1 ORDER BY seq")?;
@@ -224,5 +240,22 @@ mod tests {
         assert_eq!(image_get(&db, &s.id, &img).unwrap(), None, "images go with the chat");
         assert!(session_get(&db, &s.id).unwrap().is_none());
         assert!(items_list(&db, &s.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_chats_that_asked_about_a_change_are_found_by_its_key() {
+        let db = crate::db::open_in_memory().unwrap();
+        let a = session_create(&db, "/tmp", None).unwrap();
+        let b = session_create(&db, "/tmp", None).unwrap();
+        let mut r = Reducer::new(vec![]);
+        for c in r.add_user_message("Why 40k?", vec![], vec![crate::agent::items::Attachment { label: "Change A3".into(), text: "AMark key: change-0123456789".into() }]) {
+            if let crate::agent::items::Change::Upsert(i) = c {
+                item_upsert(&db, &a.id, &i).unwrap();
+            }
+        }
+        assert_eq!(sessions_mentioning(&db, "change-0123456789").unwrap(), vec![a.id.clone()]);
+        assert!(sessions_mentioning(&db, "change-9999999999").unwrap().is_empty());
+        assert!(sessions_mentioning(&db, "a").unwrap().is_empty(), "too short to be a key");
+        let _ = b;
     }
 }

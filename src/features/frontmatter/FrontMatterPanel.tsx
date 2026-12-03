@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDocuments, type Doc } from "../../stores/documents";
 import { useSettings } from "../../stores/settings";
 import { splitFrontMatter } from "../editor/fidelity";
-import { frontParts, frontSummary, joinFront, validateYaml } from "./yaml";
+import { frontLine, frontParts, joinFront, validateYaml } from "./yaml";
 
 /**
- * Formatted view: the document's YAML front matter as a collapsible panel above the page. The text
- * is edited as text and checked as YAML; what is typed is always kept (an error only warns), so a
+ * Formatted view: the document's YAML front matter as a line inside the document, collapsed, that
+ * opens into a panel. The text is edited as text and checked as YAML; what is typed is always kept (an error only warns), so a
  * half-written line is never lost.
  */
 export function FrontMatterPanel({ doc }: { doc: Doc }) {
@@ -38,20 +38,32 @@ export function FrontMatterPanel({ doc }: { doc: Doc }) {
   };
   void body;
 
+  const toggle = () => void update({ front_matter_open: !open });
   return (
-    <div data-testid="front-matter" className="amark-column pt-3">
-      <div className={`rounded-lg border ${error ? "border-danger/50" : "border-line"} bg-panel`}>
+    <div data-testid="front-matter" className="amark-column pt-6 !text-[12px]">
+      {!open ? (
         <button
-          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-muted hover:text-fg"
-          aria-expanded={open}
-          onClick={() => void update({ front_matter_open: !open })}
+          type="button"
+          className={`flex max-w-full items-center gap-1.5 rounded border px-2 py-[3px] text-left font-mono text-[12px] text-faint hover:bg-hover hover:text-fg ${error ? "border-danger" : "border-line"}`}
+          aria-expanded={false}
+          aria-label={`Front matter${error ? ", invalid YAML" : ""}: ${frontLine(text)}`}
+          title="Show the front matter"
+          onClick={toggle}
         >
-          <span className="inline-block w-3 text-faint">{open ? "▾" : "▸"}</span>
-          <span className="font-medium tracking-wide uppercase">Front matter</span>
-          {!open && <span className="min-w-0 flex-1 truncate text-faint">{frontSummary(text)}</span>}
-          {error && <span className="ml-auto text-danger">{open ? "Invalid YAML" : "!"}</span>}
+          <span aria-hidden>▸</span>
+          <span className="shrink-0 font-sans">Front matter ·</span>
+          <span className="min-w-0 truncate">{frontLine(text)}</span>
+          {error && <span className="shrink-0 font-sans font-semibold text-danger">invalid YAML</span>}
         </button>
-        {open && (
+      ) : (
+        <div className={`rounded-lg border ${error ? "border-danger" : "border-line"} bg-app`}>
+          <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-muted hover:text-fg" aria-expanded onClick={toggle}>
+            <span aria-hidden className="inline-block w-3 text-faint">
+              ▾
+            </span>
+            <span className="font-semibold">Front matter</span>
+            {error && <span className="ml-auto text-danger">Invalid YAML</span>}
+          </button>
           <div className="border-t border-line px-3 py-2">
             <textarea
               aria-label="Front matter (YAML)"
@@ -59,14 +71,14 @@ export function FrontMatterPanel({ doc }: { doc: Doc }) {
               rows={rows}
               spellCheck={false}
               onChange={(e) => edit(e.target.value)}
-              className="block w-full resize-none rounded-md bg-bg px-2.5 py-2 font-mono text-[12.5px] leading-[1.55] text-fg outline-none focus:ring-1 focus:ring-accent"
+              className="block w-full resize-none rounded-md border border-control bg-bg px-2.5 py-2 font-mono text-[12.5px] leading-[1.55] text-fg outline-none focus:border-accent"
             />
-            <div role={error ? "alert" : "status"} className={`mt-1.5 text-[11.5px] ${error ? "text-danger" : "text-faint"}`}>
+            <div role={error ? "alert" : "status"} className={`mt-1.5 text-[12px] ${error ? "text-danger" : "text-faint"}`}>
               {error ?? "Valid YAML"}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

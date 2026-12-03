@@ -51,7 +51,7 @@ export function makeImageProxy(docId: string): (url: string) => string | Promise
     if (/^(data|blob):/i.test(url)) return url;
     if (isRemoteUrl(url)) {
       const host = remoteHost(url) ?? "remote host";
-      if (!isHostAllowed(docId, host)) return placeholderImage(`Remote image · ${host}`, "Choose “Load images from " + host + "” above");
+      if (!isHostAllowed(docId, host)) return placeholderImage(`Remote image · ${host}`, "Not loaded. “Allow host” is beside it.");
       let p = remoteCache.get(url);
       if (!p) {
         p = imageIpc

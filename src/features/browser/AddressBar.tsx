@@ -3,6 +3,7 @@ import { Icon } from "../../components/Icon";
 import { browserIpc, errorMessage } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import { addressParts, isInsecure } from "./address";
+import { enterPageWhenShown } from "./pageFocus";
 import { isBlankUrl, registerAddressInput } from "./store";
 
 const INSECURE = "Not secure: this page is not encrypted. Others on the network can read it and change it.";
@@ -25,7 +26,8 @@ export function AddressBar({ url, failed, compact }: { url: string; failed: bool
     if (!text) return;
     setDraft(null);
     (document.activeElement as HTMLElement | null)?.blur();
-    browserIpc.navigate(text).catch((err) => useUi.getState().notify(errorMessage(err), "error"));
+    // The page gets the keyboard, once it is on screen and unless the user has gone elsewhere.
+    void browserIpc.navigate(text).then(enterPageWhenShown, (err: unknown) => useUi.getState().notify(errorMessage(err), "error"));
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
@@ -38,7 +40,7 @@ export function AddressBar({ url, failed, compact }: { url: string; failed: bool
     <form onSubmit={go} className="min-w-0 flex-1">
       <div className="no-drag ml-1 flex h-7 min-w-0 items-center rounded border border-control bg-bg focus-within:border-accent focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-[var(--focus)]">
         {insecure && (
-          <span data-testid="not-secure" id="address-insecure" title={INSECURE} className="flex shrink-0 items-center gap-1 pl-1.5 text-[11.5px] font-medium whitespace-nowrap text-warning">
+          <span data-testid="not-secure" id="address-insecure" title={INSECURE} className="flex shrink-0 items-center gap-1 pl-1.5 text-[12px] font-medium whitespace-nowrap text-warning">
             <Icon name="alert" size={13} />
             <span className={compact ? "sr-only" : ""}>Not secure</span>
           </span>

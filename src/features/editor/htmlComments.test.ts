@@ -92,6 +92,6 @@ describe("plain HTML comments", () => {
     const css = (await import("node:fs")).readFileSync("src/index.css", "utf8");
     const rule = new RegExp(`\\.milkdown \\.ProseMirror \\.${HTML_COMMENT_CLASS} \\{([^}]*)\\}`).exec(css);
     expect(rule?.[1]).toContain("var(--faint)");
-    expect(rule?.[1]).toContain("font-size: 10.5px");
+    expect(rule?.[1]).toContain("font-size: 12px");
   });
 });

@@ -38,7 +38,6 @@ vi.mock("../../lib/ipc", () => ({
 const store = await import("./store");
 const { useDocuments } = await import("../../stores/documents");
 const { useFolder } = await import("../../stores/folder");
-const { handleGitKey } = await import("./start");
 
 const opened: string[] = [];
 
@@ -90,18 +89,6 @@ describe("changed files", () => {
   });
   it("letters", () => {
     expect(["modified", "added", "untracked", "deleted", "renamed", "conflicted"].map((k) => store.statusLetter(k as never))).toEqual(["M", "A", "U", "D", "R", "!"]);
-  });
-});
-
-describe("keys", () => {
-  const ev = (code: string, extra: Partial<KeyboardEventInit> = {}) => new KeyboardEvent("keydown", { code, metaKey: true, altKey: true, ...extra });
-  it("handles Mod-Alt-] and [ only", async () => {
-    await store.refreshGit();
-    expect(handleGitKey(ev("BracketRight"))).toBe(true);
-    expect(handleGitKey(ev("BracketLeft"))).toBe(true);
-    expect(handleGitKey(ev("BracketRight", { shiftKey: true }))).toBe(false);
-    expect(handleGitKey(ev("KeyA"))).toBe(false);
-    expect(handleGitKey(new KeyboardEvent("keydown", { code: "BracketRight", metaKey: true }))).toBe(false);
   });
 });
 

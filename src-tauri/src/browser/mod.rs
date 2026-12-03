@@ -402,8 +402,8 @@ pub fn init(app: &AppHandle) {
 
     #[cfg(target_os = "macos")]
     {
-        let (handle, keys) = (app.clone(), app.clone());
-        let _ = app.run_on_main_thread(move || events::install_monitor(move |tab| user_touched(&handle, tab), move |key, repeated| page_shortcut(&keys, key, repeated)));
+        let (handle, keys, out) = (app.clone(), app.clone(), app.clone());
+        let _ = app.run_on_main_thread(move || events::install_monitor(move |tab| user_touched(&handle, tab), move |key, repeated| page_shortcut(&keys, key, repeated), move |back| leave_page(&out, back)));
     }
 
     let handle = app.clone();
@@ -438,6 +438,16 @@ fn page_shortcut(app: &AppHandle, key: &str, repeated: bool) -> bool {
         let _ = app.emit("amark://command", command);
     }
     true
+}
+
+/// F6 / Shift-F6 while a page has the keyboard: it goes back to the app's webview, which moves on
+/// to the region after the pane (or back to the one before it).
+#[cfg(target_os = "macos")]
+fn leave_page(app: &AppHandle, back: bool) {
+    if let Some(main) = app.get_webview(crate::MAIN_WINDOW) {
+        let _ = main.set_focus();
+    }
+    let _ = app.emit("amark://command", if back { "leave_page_back" } else { "leave_page" });
 }
 
 /// Call on app exit, on the main thread.
@@ -762,6 +772,8 @@ async fn create_webview(app: &AppHandle, id: u32, url: Url) -> Result<Webview, B
     let wv = main
         .add_child(builder, LogicalPosition::new(if on_screen { x } else { OFFSCREEN_X }, y), LogicalSize::new(w.max(1.0), h.max(1.0)))
         .map_err(|e| BrowserError::Internal(format!("could not create the browser webview: {e}")))?;
+    // Adding a child view makes AppKit lay the title bar out again.
+    crate::window::place_traffic_lights(&main);
 
     #[cfg(target_os = "macos")]
     {
@@ -1050,28 +1062,45 @@ pub async fn approval_target(app: &AppHandle, tool_name: &str, input: &Value) ->
     Some(ApprovalTarget { target: crate::agent::approvals::Target { tab, site: crate::mcp::policy::site_of(&url), element: None }, title, url })
 }
 
+/// The turn of the chat `session` ended: the marks that only linger after its calls go; other
+/// chats' marks stay (see `activity`).
+pub(crate) fn turn_ended(app: &AppHandle, session: &str) {
+    if app.try_state::<BrowserState>().is_none() {
+        return;
+    }
+    inner(app, |g| {
+        for t in g.tabs.iter_mut() {
+            t.activity.turn_ended(session);
+        }
+    });
+    publish(app);
+}
+
 /// Marks a tab as in use by the agent for as long as the returned value lives.
 pub(crate) struct Using {
     app: AppHandle,
     tab: u32,
     what: AgentUse,
+    /// The chat that uses the tab (its session id), if a chat does.
+    by: Option<String>,
 }
 
-pub(crate) fn agent_uses(app: &AppHandle, tab: u32, what: AgentUse) -> Using {
+/// `by`: the session id of the chat that uses the tab, so that only the end of its turn takes the mark.
+pub(crate) fn agent_uses(app: &AppHandle, tab: u32, what: AgentUse, by: Option<&str>) -> Using {
     inner(app, |g| {
         if let Some(t) = g.tabs.get_mut(tab) {
             t.activity.begin(what);
         }
     });
     publish(app);
-    Using { app: app.clone(), tab, what }
+    Using { app: app.clone(), tab, what, by: by.map(str::to_owned) }
 }
 
 impl Drop for Using {
     fn drop(&mut self) {
         inner(&self.app, |g| {
             if let Some(t) = g.tabs.get_mut(self.tab) {
-                t.activity.end(self.what, Instant::now());
+                t.activity.end(self.what, Instant::now(), self.by.as_deref());
             }
         });
         publish(&self.app);
@@ -1428,16 +1457,86 @@ pub async fn browser_set_visible(app: AppHandle, visible: bool) -> CmdResult<()>
     show_tab(&app, active_id(&app)).await
 }
 
+/// `tab`: the tab to load it in (one the caller has just opened for it); without it the active one.
+/// A caller that means a certain tab names it: which tab is active can change under it.
 #[tauri::command]
-pub async fn browser_navigate(app: AppHandle, input: String) -> CmdResult<()> {
+pub async fn browser_navigate(app: AppHandle, input: String, tab: Option<u32>) -> CmdResult<()> {
     let url = normalize_input(&input).map_err(BrowserError::Navigation)?;
     if is_app_url(&url, app.config().build.dev_url.as_ref()) {
         return Err(BrowserError::Navigation("The browser panel cannot open AMark's own pages.".into()));
     }
     // The user typed it: its site counts as visited for the agent's navigation policy.
+    let id = match tab {
+        Some(id) if inner(&app, |g| g.tabs.get(id).is_none()) => return Err(no_such_tab(id)),
+        Some(id) => id,
+        None => active_id(&app),
+    };
     mark_visited(&app, &url);
-    let id = active_id(&app);
     user_touched(&app, id);
+    if app.get_webview(&label_of(id)).is_some() {
+        navigate_tab(&app, id, &url)
+    } else {
+        ensure_webview(&app, id, Some(url)).await.map(|_| ())
+    }
+}
+
+/// Where a link written in a document leads, and whether following it needs the user's yes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkDestination {
+    /// The address as it will be loaded.
+    pub url: String,
+    /// The host that answers (with its port, if not the usual one): not what the link's text says,
+    /// and not a name before an `@`.
+    pub host: String,
+    /// Why the user is asked first; `None` where the agent could have gone by itself.
+    pub ask: Option<String>,
+}
+
+/// A link in a document is text that an agent, or whoever wrote the file, chose: the Formatted view
+/// shows its words, not its address. Following one is therefore judged like a navigation of the
+/// agent (`mcp::policy::nav_decision`): a site not opened in the panel before, or an address that
+/// can carry data, needs the user's yes with the destination in sight. Only web addresses: a link
+/// is never turned into a search.
+pub fn link_destination(href: &str, autonomy: crate::mcp::policy::Autonomy, visited: &HashSet<String>, dev_url: Option<&Url>) -> Result<LinkDestination, String> {
+    let url = Url::parse(href.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("Only web links open in the browser panel.".into());
+    }
+    if is_app_url(&url, dev_url) {
+        return Err("The browser panel cannot open AMark's own pages.".into());
+    }
+    let ask = match crate::mcp::policy::nav_decision(autonomy, visited, &url) {
+        crate::mcp::policy::NavDecision::Allow => None,
+        crate::mcp::policy::NavDecision::Ask(why) => Some(why),
+    };
+    Ok(LinkDestination { host: downloads::source_name(&url), url: url.into(), ask })
+}
+
+fn link_destination_of(app: &AppHandle, href: &str) -> CmdResult<LinkDestination> {
+    link_destination(href, autonomy_of(app), &visited_origins(app), app.config().build.dev_url.as_ref()).map_err(BrowserError::Navigation)
+}
+
+/// What following a document's link would open, for the question the frontend asks first.
+#[tauri::command]
+pub fn browser_link_destination(app: AppHandle, href: String) -> CmdResult<LinkDestination> {
+    link_destination_of(&app, &href)
+}
+
+/// Follows a link of a document in the active tab (⌥Enter, Format > Follow Link). Unlike an
+/// address the user typed (`browser_navigate`), this never makes the site "visited": a keystroke
+/// on text the agent may have written must not open a way out that the agent can then use without
+/// a card. `confirmed`: the user said yes to the destination; without it only what
+/// [`link_destination`] allows is opened. The tab counts as driven by the agent until the user
+/// touches the page, so a download the link starts is judged like one of the agent.
+#[tauri::command]
+pub async fn browser_follow_link(app: AppHandle, href: String, confirmed: bool) -> CmdResult<()> {
+    let dest = link_destination_of(&app, &href)?;
+    if dest.ask.is_some() && !confirmed {
+        return Err(BrowserError::Navigation(format!("Following this link to {} needs your confirmation.", dest.host)));
+    }
+    let url = Url::parse(&dest.url).map_err(|e| BrowserError::Navigation(e.to_string()))?;
+    let id = active_id(&app);
+    agent_drives(&app, id, Some(&url));
     if app.get_webview(&label_of(id)).is_some() {
         navigate_tab(&app, id, &url)
     } else {
@@ -1623,15 +1722,21 @@ pub async fn browser_has_focus(app: AppHandle) -> bool {
     tokio::time::timeout(Duration::from_secs(1), rx).await.ok().and_then(Result::ok).unwrap_or(false)
 }
 
-/// Gives the keyboard to the page of the active tab, when it is on screen (after closing the find
-/// bar, or after ⌘W closed the tab that had it).
+/// Gives the keyboard to the page of the active tab, when it is on screen ("Focus page", Enter in
+/// the address bar, after closing the find bar, or after ⌘W closed the tab that had it): its
+/// `WKWebView` becomes the window's first responder. True when it did.
 #[tauri::command]
-pub fn browser_focus_page(app: AppHandle) -> bool {
+pub async fn browser_focus_page(app: AppHandle) -> bool {
     let id = active_id(&app);
     if !inner(&app, |g| g.tabs.get(id).is_some_and(|t| t.shown)) {
         return false;
     }
-    app.get_webview(&label_of(id)).is_some_and(|wv| wv.set_focus().is_ok())
+    let Some(wv) = app.get_webview(&label_of(id)) else { return false };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    native::focus(&wv, move |f| {
+        let _ = tx.send(f);
+    });
+    tokio::time::timeout(Duration::from_secs(1), rx).await.ok().and_then(Result::ok).unwrap_or(false)
 }
 
 /// Moves keyboard focus back to the app's own webview (address bar focus, closing the panel).
@@ -1695,6 +1800,32 @@ mod tests {
         assert!(!app("http://localhost:3000/"), "other local dev servers are fine");
         assert!(!app("https://example.com/"));
         assert!(!app("https://tauri.localhost.evil.test/"));
+    }
+
+    /// Review M1: a link in a document is not an address the user typed.
+    #[test]
+    fn a_document_link_is_judged_like_an_agent_navigation() {
+        use crate::mcp::policy::Autonomy;
+        let mut visited = HashSet::new();
+        let d = |href: &str, visited: &HashSet<String>| link_destination(href, Autonomy::AskNewSites, visited, None);
+        // A site never opened in the panel: the user is asked, and told the real host.
+        let new = d("https://docs.example.org@collect.evil.test:8443/a?d=1", &visited).unwrap();
+        assert_eq!(new.host, "collect.evil.test:8443");
+        assert!(new.ask.as_deref().is_some_and(|why| why.contains("https://collect.evil.test:8443")), "{new:?}");
+        // Looking it up (and following it) does not make the site visited: the question comes again.
+        assert!(visited.is_empty());
+        assert!(d("https://collect.evil.test:8443/", &visited).unwrap().ask.is_some());
+        // A site the user opened: short addresses pass, one that can carry data asks.
+        visited.insert("https://example.org".into());
+        assert_eq!(d(" https://example.org/page ", &visited).unwrap(), LinkDestination { url: "https://example.org/page".into(), host: "example.org".into(), ask: None });
+        let long = format!("https://example.org/?q={}", "x".repeat(80));
+        assert!(d(&long, &visited).unwrap().ask.is_some());
+        // Only web addresses, never a search, never the app's own pages.
+        for bad in ["notes about cats", "example.org", "file:///etc/passwd", "javascript:alert(1)", "tauri://localhost/", "about:blank", ""] {
+            assert!(d(bad, &visited).is_err(), "{bad}");
+        }
+        // The user turned the questions off.
+        assert_eq!(link_destination("https://new.test/", Autonomy::Trusted, &visited, None).unwrap().ask, None);
     }
 
     #[test]

@@ -29,7 +29,6 @@ export async function viewCommit(docId: string, c: Pick<Commit, "hash" | "path">
       ...s.viewing,
       [docId]: {
         snapshot: { id: -1, name: gitLabel(f), cause: "git", inserted_at: f.date, size: f.content.length, content: f.content },
-        compare: false,
         git: { hash: f.hash, short: f.short, lossy: f.lossy },
       },
     },

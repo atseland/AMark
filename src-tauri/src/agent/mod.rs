@@ -96,6 +96,13 @@ pub async fn agent_sessions_list(db: State<'_, Db>, mgr: Manager<'_>) -> AppResu
     Ok(SessionsList { sessions: store::session_list(&db)?, statuses: mgr.statuses() })
 }
 
+/// The chats in which the user asked about the thing `needle` names (a change's or comment's key):
+/// where the margin finds the thread it shows in that card.
+#[tauri::command]
+pub async fn agent_sessions_mentioning(db: State<'_, Db>, needle: String) -> AppResult<Vec<String>> {
+    store::sessions_mentioning(&db, &needle)
+}
+
 #[tauri::command]
 pub async fn agent_session_create(app: AppHandle, mgr: Manager<'_>, cwd: Option<String>, model: Option<String>, provider: Option<String>) -> AppResult<store::SessionRow> {
     mgr.create_session(&host::of(&app), named(provider.as_deref())?, cwd, model)

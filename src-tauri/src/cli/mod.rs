@@ -119,9 +119,7 @@ async fn command(State(st): State<Arc<CliState>>, UrlPath(cmd): UrlPath<String>,
         // `get_window`, not `get_webview_window`: once the browser panel has added a child webview,
         // Tauri no longer reports the main window as a webview window.
         if let Some(w) = st.app.get_window(crate::MAIN_WINDOW) {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
+            crate::window::bring_forward(&w);
         }
     }
     // Right after a launch the window may still be loading: give it a moment before asking.

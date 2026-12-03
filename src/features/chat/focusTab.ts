@@ -3,8 +3,10 @@ import { browserIpc, errorMessage } from "../../lib/ipc";
 import { useLayout } from "../../stores/layout";
 import { useUi } from "../../stores/ui";
 import { dismissPanelCover } from "../browser/store";
+import { leaveFocusMode } from "../writing/modes";
 
 export async function focusTab(tab: number): Promise<void> {
+  leaveFocusMode();
   useLayout.getState().setVisible("browser", true);
   dismissPanelCover();
   try {

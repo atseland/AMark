@@ -33,13 +33,13 @@ export function ChangedFiles() {
 
   if (!folder) return null;
   if (!repo) {
-    return error ? <p className="px-3 py-2 text-[11.5px] text-faint">Git: {error}</p> : null;
+    return error ? <p className="px-3 py-2 text-[12px] text-faint">Git: {error}</p> : null;
   }
   if (!repo.trusted) {
     if (trustDeferred[repo.root]) return null;
     const name = basename(repo.root);
     return (
-      <div className="px-3 py-2 text-[11.5px] text-muted" data-testid="git-trust-banner" title={repo.root}>
+      <div className="px-3 py-2 text-[12px] text-muted" data-testid="git-trust-banner" title={repo.root}>
         <p>Trust {name}? That turns git features on. Git may run programs configured in this repository.</p>
         <div className="flex gap-1 pt-1.5">
           <button
@@ -64,18 +64,18 @@ export function ChangedFiles() {
 
   return (
     <div className="pb-2" data-testid="changed-files">
-      <div className="flex items-center pr-2 pl-3 text-[11px] tracking-wide text-faint">
+      <div className="flex items-center pr-2 pl-3 text-[12px] tracking-wide text-faint">
         <span className="flex-1 truncate uppercase">Changed files</span>
-        <IconButton icon="up" size={14} title="Previous changed file (⌥⌘[)" onClick={() => void stepChangedFile(-1)} />
-        <IconButton icon="down" size={14} title="Next changed file (⌥⌘])" onClick={() => void stepChangedFile(1)} />
+        <IconButton icon="up" size={14} title="Previous changed file" onClick={() => void stepChangedFile(-1)} />
+        <IconButton icon="down" size={14} title="Next changed file" onClick={() => void stepChangedFile(1)} />
         <IconButton icon="refresh" size={14} title="Refresh git status" onClick={() => void refreshGit()} />
       </div>
-      <div className="px-3 pb-1 text-[11.5px] text-muted" title={repo.root}>
+      <div className="px-3 pb-1 text-[12px] text-muted" title={repo.root}>
         <span className="font-medium text-fg">{where}</span>
         {status?.ahead ? <span> · ↑{status.ahead}</span> : null}
         {status?.behind ? <span> · ↓{status.behind}</span> : null}
       </div>
-      <div className="amark-segments mx-3 mb-1 flex w-fit max-w-[calc(100%-24px)] items-start gap-0.5 rounded bg-hover p-0.5 text-[11px]">
+      <div className="amark-segments mx-3 mb-1 flex w-fit max-w-[calc(100%-24px)] items-start gap-0.5 rounded bg-hover p-0.5 text-[12px]">
         <button
           aria-pressed={mode === "working"}
           className={`shrink-0 rounded-[3px] px-1.5 py-0.5 whitespace-nowrap ${mode === "working" ? "" : "text-muted hover:text-fg"}`}
@@ -92,9 +92,9 @@ export function ChangedFiles() {
           Since {base ?? "base branch"}
         </button>
       </div>
-      {loading && !status && <p className="px-3 text-[11.5px] text-faint">Reading git status…</p>}
-      {error && <p className="px-3 text-[11.5px] text-danger">{error}</p>}
-      {status && docs.length === 0 && !loading && !error && <p className="px-3 text-[11.5px] text-faint">No changed Markdown files.</p>}
+      {loading && !status && <p className="px-3 text-[12px] text-faint">Reading git status…</p>}
+      {error && <p className="px-3 text-[12px] text-danger">{error}</p>}
+      {status && docs.length === 0 && !loading && !error && <p className="px-3 text-[12px] text-faint">No changed Markdown files.</p>}
       {docs.map((e) => {
         const letter = statusLetter(e.kind);
         const active = e.abs_path === activePath;
@@ -106,13 +106,14 @@ export function ChangedFiles() {
               disabled={e.kind === "deleted"}
               onClick={() => void openFile(e.abs_path).catch((err) => useUi.getState().notify(errorMessage(err), "error"))}
               title={e.orig_path ? `${e.orig_path} → ${e.path}` : e.path}
-              className={`flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-[3px] text-left text-[12.5px] hover:bg-hover disabled:opacity-50 ${active ? "bg-selected" : ""}`}
+              className={`flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-[3px] text-left text-[12.5px] hover:bg-hover disabled:opacity-50 ${active ? "bg-selected shadow-[inset_3px_0_0_var(--accent)]" : ""}`}
             >
-              <span className={`w-3 shrink-0 text-center font-mono text-[11px] ${COLORS[letter] ?? "text-muted"}`}>{letter}</span>
+              <span aria-hidden className={`w-3 shrink-0 text-center font-mono text-[12px] ${COLORS[letter] ?? "text-muted"}`}>{letter}</span>
+              <span className="sr-only">{e.kind}: </span>
               <span className="min-w-0 truncate">{basename(e.path)}</span>
-              {dirname(e.path) !== "." && <span className="min-w-0 truncate text-[11px] text-faint">{dirname(e.path)}</span>}
+              {dirname(e.path) !== "." && <span className="min-w-0 truncate text-[12px] text-faint">{dirname(e.path)}</span>}
               {e.orig_path && (
-                <span className="min-w-0 truncate text-[11px] text-faint" data-testid="renamed-from">
+                <span className="min-w-0 truncate text-[12px] text-faint" data-testid="renamed-from">
                   ← {renamedFrom(e.orig_path, e.path)}
                 </span>
               )}
@@ -120,8 +121,8 @@ export function ChangedFiles() {
           </div>
         );
       })}
-      {others > 0 && <p className="px-3 pt-1 text-[11.5px] text-faint">+{others} other changed file{others === 1 ? "" : "s"}</p>}
-      {status?.truncated && <p className="px-3 pt-1 text-[11.5px] text-faint">Very many changes: showing the first ones only.</p>}
+      {others > 0 && <p className="px-3 pt-1 text-[12px] text-faint">+{others} other changed file{others === 1 ? "" : "s"}</p>}
+      {status?.truncated && <p className="px-3 pt-1 text-[12px] text-faint">Very many changes: showing the first ones only.</p>}
     </div>
   );
 }

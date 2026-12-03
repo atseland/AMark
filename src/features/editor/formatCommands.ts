@@ -47,12 +47,16 @@ export interface EditorHandle {
   setLink?: (target: LinkTarget, value: LinkValue) => boolean;
   /** Move the caret to a point of the page (CSS pixels), as for a file dropped there. False when the point is not on the text. */
   placeCaretAt?: (x: number, y: number) => boolean;
+  /** Source view: select the next, or all, occurrences of the selection (⌘D, ⇧⌘L; also the Edit menu). */
+  occurrences?: (which: "next" | "all") => void;
   /** Find / replace (M3b). */
   find?: FindAdapter;
   /** Outline navigation and scroll tracking (M3b). */
   outline?: OutlineNav;
   /** Formatted view only: the ProseMirror view (tests, focus / typewriter mode, image and paste handling). */
   pmView?: () => PmView;
+  /** Where the end of the selection is in the document's Markdown (after `flush`); null: it cannot be told. */
+  cursorOffset?: () => number | null;
 }
 
 export interface EditorSelection {

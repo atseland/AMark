@@ -6,7 +6,7 @@ import { labelNumbers, readableCitations, readablePair } from "../sources/readab
 import { proposalPassage } from "../proposals/passage";
 import { removeCitation } from "../sources/remove";
 import { deletedPreview } from "./sourceExtension";
-import { drawerBadge } from "../panels/drawerBadge";
+import { marginBadge } from "../margin/badge";
 
 const lanes = (...l: Lane[]) => new Set(l);
 
@@ -75,14 +75,14 @@ describe("the passage a proposal is about (M7, A2-11)", () => {
   });
 });
 
-describe("the drawer's badge (M7, A2-02)", () => {
+describe("the margin's badge (M7, A2-02)", () => {
   const none = { changes: 0, proposals: 0, proposalsHere: 0, unapproved: 0, conflicts: 0, citations: 0 };
   it("counts changes quietly and says when something waits for the user", () => {
-    expect(drawerBadge(none)).toEqual({ count: 0, waiting: false, label: "" });
-    expect(drawerBadge({ ...none, changes: 2 })).toEqual({ count: 2, waiting: false, label: "2 changes to review" });
-    expect(drawerBadge({ ...none, changes: 1, proposals: 3, proposalsHere: 3 })).toEqual({ count: 4, waiting: true, label: "Waiting for you: 3 proposals; 1 change to review" });
-    expect(drawerBadge({ ...none, proposals: 6, proposalsHere: 4 }).label).toBe("Waiting for you: 6 proposals (4 in this file, 2 in other files)");
-    expect(drawerBadge({ ...none, proposals: 2, proposalsHere: 0 }).label).toBe("Waiting for you: 2 proposals in other files");
-    expect(drawerBadge({ ...none, unapproved: 1, citations: 2 })).toMatchObject({ waiting: true, label: "Waiting for you: 1 file changed outside AMark, 2 citations that need attention" });
+    expect(marginBadge(none)).toEqual({ count: 0, waiting: false, label: "" });
+    expect(marginBadge({ ...none, changes: 2 })).toEqual({ count: 2, waiting: false, label: "2 changes to review" });
+    expect(marginBadge({ ...none, changes: 1, proposals: 3, proposalsHere: 3 })).toEqual({ count: 4, waiting: true, label: "Waiting for you: 3 proposals; 1 change to review" });
+    expect(marginBadge({ ...none, proposals: 6, proposalsHere: 4 }).label).toBe("Waiting for you: 6 proposals (4 in this file, 2 in other files)");
+    expect(marginBadge({ ...none, proposals: 2, proposalsHere: 0 }).label).toBe("Waiting for you: 2 proposals in other files");
+    expect(marginBadge({ ...none, unapproved: 1, citations: 2 })).toMatchObject({ waiting: true, label: "Waiting for you: 1 file changed outside AMark, 2 citations that need attention" });
   });
 });
