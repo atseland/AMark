@@ -1,0 +1,246 @@
+# AMark
+
+[![CI](https://github.com/atseland/AMark/actions/workflows/ci.yml/badge.svg)](https://github.com/atseland/AMark/actions/workflows/ci.yml)
+
+A Markdown editor for macOS that shows what changed in a document and who changed it, and lets you
+decide what an agent may write.
+
+## Why
+
+Agents increasingly write the documents that steer agents: `CLAUDE.md`, specs, plans, notes. A
+mistake in one of them, or an instruction planted by a web page, stays there and affects every later
+run. A person needs to see what changed and by whom, and to have the last word. AMark is built
+around that: the files stay plain Markdown, every change is attributed and reviewable, and the files
+that matter most can only be changed with your approval.
+
+<!--
+  Demo recording: to be recorded by the author and saved as docs/media/demo.gif.
+  When the file exists, delete these comment lines and keep the image line below.
+
+![Demo of AMark](docs/media/demo.gif)
+-->
+
+**Review.** Pending changes in three colours: yours, the agent's (with its reason, if it gave one)
+and those made outside AMark.
+
+![A document with changes marked by origin and the review drawer open](docs/media/review.png)
+
+**Comments.** Threads anchored to text and stored in the file itself.
+
+![A document with comment cards beside the text](docs/media/comments.png)
+
+**Consent.** The agent drives the browser panel; an action that needs you waits on a card that names
+its target, which is also outlined in the page.
+
+![The browser panel next to an agent chat with an approval card waiting](docs/media/consent.png)
+
+**Sources.** A claim taken from the web carries a footnote with an exact quote, checked against the
+captured page.
+
+![A document with verified citations, the sources list and the captured page](docs/media/sources.png)
+
+The screenshots are of the real app with made-up sample content. In them a scripted stand-in plays
+the agent, so that no model or account was involved.
+
+## Features
+
+**Writing**
+- Formatted (WYSIWYG) and Source views of the same file. Blocks you did not edit keep their exact
+  original text.
+- Tabs, drafts, file tree, find and replace, folder search, outline, heading links, front matter,
+  images, Mermaid and KaTeX, focus and typewriter modes, light and dark themes.
+- Export to `.docx` and HTML (needs pandoc) and PDF (needs pandoc and typst).
+
+**Review and history**
+- Changes against a baseline, each attributed to *You*, *Agent* or *Outside AMark*; accept or reject
+  one at a time or all at once.
+- Writes by other programs are merged with what you have typed; a conflict keeps your text until you
+  choose.
+- Saved versions, restore, git history and blame, commit of the current file.
+- Comments and replies kept in the file as HTML comments (`<!--amark: ...-->`).
+
+**Agents**
+- A chat panel that runs your own `claude` CLI. The agent can work with documents, comments, review,
+  versions, git and the browser panel through a local MCP server.
+- Reading, and visible edits to documents you are working with, run without a question. Shell
+  commands, other file writes, clicks and typing in web pages and accepting changes ask first.
+- Per-file edit modes (`direct`, `audit`, `propose`, `comment`), proposals you approve by clicking,
+  and a Claude Code hook and git pre-commit check for agents working outside AMark.
+
+**Web and sources**
+- A built-in browser panel (native `WKWebView`) with tabs, find in page, downloads and sign-in
+  prompts.
+- Captured pages and citation footnotes with a deterministic quote check (no model involved) and
+  re-checks that notice when a page changes.
+
+## Install
+
+1. Download the `.dmg` from the repository's [Releases](../../releases) page and drag AMark to
+   Applications. The release build is for Apple Silicon.
+2. The app is **not signed or notarised**, so macOS blocks the first launch. Either right-click the
+   app and choose **Open** (on macOS 15 and later: try to open it, then use **System Settings >
+   Privacy & Security > Open Anyway**), or remove the quarantine flag:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/AMark.app
+   ```
+
+Requirements:
+- macOS 12 or later.
+- For the agent features: a locally installed [`claude` CLI](https://docs.claude.com/en/docs/claude-code),
+  signed in with your own account (`claude auth login`). AMark ships no model and no API key; the
+  chat runs on your machine under your Claude Code login. If AMark cannot find the binary, set its
+  path in **Settings > Tools**. Everything else works without it.
+- Optional: `brew install pandoc typst` for export, and `git` for the git features.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) (stable), the Xcode Command Line Tools, Node.js (22.22.2+ or
+24.15+) and [pnpm](https://pnpm.io).
+
+```sh
+pnpm install
+pnpm tauri dev       # run in development
+pnpm tauri build     # release build
+```
+
+The build produces `src-tauri/target/release/bundle/macos/AMark.app` (including the command line
+tool, `Contents/MacOS/amark-cli`) and a `.dmg` in `bundle/dmg/`.
+
+Checks:
+
+```sh
+pnpm typecheck       # tsc --noEmit
+pnpm lint            # eslint
+pnpm test            # vitest
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+Export tests skip pandoc and typst when they are missing; `AMARK_PANDOC=/path/to/pandoc` and
+`AMARK_TYPST=/path/to/typst` point them at specific binaries.
+
+## Using AMark with Claude Code
+
+Install the `amark` command from **Settings > Tools > Install `amark` command** (a symlink in
+`/usr/local/bin` or `~/.local/bin`). The hook and the commit check below call it, so it must be on
+your `PATH`.
+
+### Edit modes
+
+Rules live in `.amark/policy.toml` in your project; keys are paths or globs. The **Agent** menu in
+the toolbar changes a file's mode.
+
+```toml
+"CLAUDE.md"    = "propose"
+"docs/spec.md" = "audit"
+"drafts/**"    = "direct"
+```
+
+| Mode | The agent may | You review |
+| --- | --- | --- |
+| `direct` (default) | write | afterwards, in the review drawer |
+| `audit` | write and commit | the commits since you last reviewed, commit by commit |
+| `propose` | only propose (`propose_edit`, `amark propose`) | a proposal with a reason; **Accept** writes the file |
+| `comment` | only add comments and replies | the comments |
+
+An exact path beats a glob, and the longest matching glob wins. Front matter
+(`amark: { agent: propose }`) can only make a file stricter. `audit` without git behaves as
+`direct`.
+
+Pending proposals are kept in AMark's own data, outside the repository, so a `propose` file holds
+only approved text; if something else writes to it anyway, AMark says so and offers **Approve** or
+**Revert to approved**. Approving takes a click in the AMark window: no hook and no agent tool can do
+it. What you type and save in AMark counts as approved, as does what `amark init` writes.
+
+### Protect a project
+
+```sh
+cd your-project
+amark init              # run it yourself, in a terminal; it asks before changing anything
+```
+
+`amark init` creates or tightens `.amark/policy.toml` (`propose` for `CLAUDE.md`, `AGENTS.md`, the
+policy file and Claude Code's project settings files), adds a `PreToolUse` hook
+(`amark hook pre-tool`) to `.claude/settings.json`, installs a git pre-commit hook that runs
+`amark check --staged` (an existing hook is never overwritten) and puts a short rule block into
+`CLAUDE.md` / `AGENTS.md`. It never loosens an existing rule.
+
+- **The hook** denies Claude Code's file-editing tools on `propose` and `comment` files, and shell
+  commands that would write them or get around the check (`git commit --no-verify`, changing git
+  hooks, writing into AMark's data). Reading and ordinary commits pass.
+- **`amark check [--staged]`** exits 1 when a protected file differs from its approved text (in
+  `comment` mode, anything beyond AMark's comments counts). It works with AMark closed. The
+  installed pre-commit hook skips the check, with a message, if `amark` is not on the `PATH`.
+
+Both stop an agent that makes a mistake or forgets the rules. They are heuristics on your own
+machine, **not** a barrier against an agent that sets out to get around them.
+
+### Command line and MCP
+
+```sh
+amark open notes.md:42                 # open a document, starting AMark if needed
+amark review notes.md --json           # pending changes and comments
+amark diff notes.md --from v3          # compare a saved version with the current text
+amark propose CLAUDE.md --reason "why" --from new.md
+amark decisions                        # accepted and rejected proposals, with reasons
+amark sources notes.md --check         # re-check a document's citations
+amark --help                           # everything else (versions, show, cp, mv, readme ...)
+```
+
+Agents outside AMark can use the same functions over MCP: `claude mcp add amark -- amark mcp`.
+
+## Security model
+
+AMark assumes that web pages are hostile and that an agent which has read one may be too.
+
+- Only the app's own webview can call into the native side. Browser tabs get no IPC.
+- The local MCP and command line servers listen on `127.0.0.1` only, require tokens and refuse
+  requests from web pages (`Origin` and `Host` checks).
+- Approvals are enforced in the server, and a card is bound to what it showed: if the page element
+  changes before the click, the call is declined.
+- Browser tabs share your sign-ins, so the agent may read a page only on a site you allowed for
+  that chat. AMark's own data (approvals, captured pages, tokens) is closed to its file tools.
+- AMark's git features stay off in a repository until you enable them there; remote images load
+  only from hosts you allow.
+
+Not defended against: another process running as you, a shell command you approve, git
+configuration in a repository you chose to trust, or the `trusted` browser setting, which turns the
+navigation and page-read questions off. The agent can also read your other files, as `claude` does.
+The full threat model is in [docs/SECURITY.md](docs/SECURITY.md).
+
+## Architecture
+
+Tauri 2 (Rust) with a React 19 and TypeScript frontend, Milkdown and CodeMirror for the two views,
+SQLite for local state. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Status and limitations
+
+AMark is a working personal project, version 0.1.0. Current state is in
+[docs/STATUS.md](docs/STATUS.md), the milestone log in [docs/DEVLOG.md](docs/DEVLOG.md).
+
+- macOS only. Unsigned, no auto-update, no crash reporting.
+- One window and one editor pane. English interface only. No drawing (whiteboard) blocks.
+- Browser panel: no developer tools; pages never get camera, microphone, location or notifications;
+  the agent's page snapshot does not include frames from other sites; popups open as tabs without
+  `window.opener`, so some sign-in flows fail.
+- The agent's clicks and keys are real events when the tab is visible and unobstructed, and are
+  otherwise emulated (`isTrusted=false`); the tool result says which.
+- Source capture reads a page's main document only: no frames, shadow trees, PDFs or canvases.
+- A chat keeps the folder it was started in. Permissions given with "Always" are forgotten when
+  AMark quits.
+- In the Formatted view, review highlights can in rare cases sit a few characters off; the list and
+  the Source view are exact.
+- A new comment that would partly overlap another is trimmed to nest inside it.
+- Export: PDF needs typst; raw HTML is kept (sanitised) in HTML export and dropped from `.docx` and
+  PDF.
+
+## How it was built
+
+AMark was designed and directed by the author and implemented with Claude Code agents, with separate
+roles for implementation, hardening, review and security. The work was done test-first and reviewed
+before it was merged. Commits carry `Co-Authored-By` trailers.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

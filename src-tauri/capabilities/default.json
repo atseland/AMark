@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions of the app's own webview. Scoped to the webview label, not the window, so the browser panel (a child webview of the same window) never inherits them.",
+  "webviews": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-title",
+    "core:window:allow-request-user-attention",
+    "core:webview:allow-set-webview-zoom",
+    "core:event:default",
+    "dialog:default"
+  ]
+}

@@ -1,0 +1,5 @@
+minimumReleaseAgeExclude:
+  - '@tauri-apps/plugin-dialog@2.9.0'
+# micromark-extension-math pins katex 0.16 (GHSA-238p-pmpm-9mq7); it only uses it to compile HTML, which AMark never does.
+overrides:
+  'micromark-extension-math>katex': ^0.19.1

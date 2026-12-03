@@ -1,0 +1,129 @@
+/* Citations (M5c): status marks in both editors, the Sources tab and proposal cards. Each status has
+   its own glyph, so it never rests on colour: ✓ verified, ✕ missing, ! in a triangle changed,
+   ⊘ gone, ? in a circle unknown (… while it is being looked up). The colour (success, danger, warning, faint) only supports it. */
+.amark-cite-verified {
+  --cite-color: var(--success);
+  --cite-line: solid;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.5l2.7 2.7L10 3.2'/%3E%3C/svg%3E");
+}
+.amark-cite-missing {
+  --cite-color: var(--danger);
+  --cite-line: wavy;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l6 6M9 3L3 9'/%3E%3C/svg%3E");
+}
+.amark-cite-changed {
+  --cite-color: var(--warning);
+  --cite-line: dashed;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 1.3L11.2 10.7H.8ZM6 4.7v2.4M6 9v.05'/%3E%3C/svg%3E");
+}
+.amark-cite-gone {
+  --cite-color: var(--warning);
+  --cite-line: dashed;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 1.6a4.4 4.4 0 1 0 0 8.8a4.4 4.4 0 0 0 0-8.8M3.2 8.8l5.6-5.6'/%3E%3C/svg%3E");
+}
+.amark-cite-unknown {
+  --cite-color: var(--faint);
+  --cite-line: dotted;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 .8a5.2 5.2 0 1 0 0 10.4a5.2 5.2 0 0 0 0-10.4M4.5 4.7a1.5 1.5 0 1 1 2.1 1.4c-.4.2-.6.5-.6 1M6 8.9v.05'/%3E%3C/svg%3E");
+}
+.amark-cite-pending {
+  --cite-color: var(--faint);
+  --cite-line: dotted;
+  --cite-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6h.1M6 6h.1M10 6h.1'/%3E%3C/svg%3E");
+}
+
+/* GFM footnotes in the Formatted view: label and text on one line. */
+.milkdown .ProseMirror sup[data-type="footnote_reference"] {
+  color: var(--accent);
+  margin-left: 1px;
+}
+.milkdown .ProseMirror dl[data-type="footnote_definition"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 1px 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.milkdown .ProseMirror > :not(dl) + dl[data-type="footnote_definition"] {
+  margin-top: 16px;
+}
+.milkdown .ProseMirror dl[data-type="footnote_definition"] > dt {
+  flex: none;
+  color: var(--accent);
+}
+.milkdown .ProseMirror dl[data-type="footnote_definition"] > dt::after {
+  content: ".";
+}
+.milkdown .ProseMirror dl[data-type="footnote_definition"] > dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.milkdown .ProseMirror dl[data-type="footnote_definition"] > dd p {
+  padding: 0;
+  line-height: 20px;
+}
+
+/* The `amark-cite` comment of a citation is bookkeeping: not shown here (the Source view shows it).
+   It stays in the document and the file. */
+.milkdown .ProseMirror .amark-cite-comment,
+.milkdown .ProseMirror dl.amark-cite-def > dd p.amark-cite-comment-line {
+  display: none;
+}
+
+/* An AMark citation shows a number and its status instead of the label. */
+.milkdown .ProseMirror sup.amark-cite-ref {
+  font-size: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.milkdown .ProseMirror sup.amark-cite-ref::after {
+  content: attr(data-cite-n);
+  font-size: 11px;
+}
+.milkdown .ProseMirror sup.amark-cite-ref::before,
+.milkdown .ProseMirror dl.amark-cite-def > dt::before,
+.amark-cite-glyph,
+.cm-cite-dot {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  background: var(--cite-color, var(--faint));
+  -webkit-mask: var(--cite-glyph) center / contain no-repeat;
+  mask: var(--cite-glyph) center / contain no-repeat;
+}
+.milkdown .ProseMirror sup.amark-cite-ref::before {
+  margin-right: 1px;
+  vertical-align: 0;
+}
+.milkdown .ProseMirror dl.amark-cite-def > dt {
+  font-size: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.milkdown .ProseMirror dl.amark-cite-def > dt::before {
+  margin-right: 4px;
+  font-size: 11px;
+}
+.milkdown .ProseMirror dl.amark-cite-def > dt::after {
+  content: var(--cite-n);
+  font-size: 12px;
+}
+
+.cm-editor .cm-cite {
+  cursor: pointer;
+  text-decoration: underline var(--cite-line, dotted) var(--cite-color, var(--faint));
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.cm-editor .cm-cite-dot {
+  margin: 0 2px 0 1px;
+  vertical-align: 1px;
+  cursor: pointer;
+}

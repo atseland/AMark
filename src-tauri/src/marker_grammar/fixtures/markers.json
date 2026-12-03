@@ -1,0 +1,206 @@
+[
+  {
+    "name": "current: authored comment",
+    "markdown": "Hello <!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Check this\\nline two-->brave<!--amark-end--> world.\n",
+    "markers": [
+      "<!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Check this\\nline two-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "Check this\nline two",
+        "author": "Ann",
+        "anchor": "brave",
+        "replies": []
+      }
+    ],
+    "stripped": "Hello brave world.\n"
+  },
+  {
+    "name": "current: anonymous short form",
+    "markdown": "a <!--amark: quick note-->b<!--amark-end--> c\n",
+    "markers": [
+      "<!--amark: quick note-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "quick note",
+        "author": null,
+        "anchor": "b",
+        "replies": []
+      }
+    ],
+    "stripped": "a b c\n"
+  },
+  {
+    "name": "current: thread with a reply, at the start of a block",
+    "markdown": "- <!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Q--><!--amark-reply: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}@@Yes-->item<!--amark-end-->\n",
+    "markers": [
+      "<!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Q-->",
+      "<!--amark-reply: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}@@Yes-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "Q",
+        "author": "Ann",
+        "anchor": "item",
+        "replies": [
+          "Yes"
+        ]
+      }
+    ],
+    "stripped": "- item\n"
+  },
+  {
+    "name": "current: change markers",
+    "markdown": "<!--amark-ins-->new<!--amark-end-ins--> <!--amark-del: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}-->old<!--amark-end-del--> <!--amark-ins: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}-->x<!--amark-end-ins-->\n",
+    "markers": [
+      "<!--amark-ins-->",
+      "<!--amark-end-ins-->",
+      "<!--amark-del: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}-->",
+      "<!--amark-end-del-->",
+      "<!--amark-ins: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}-->",
+      "<!--amark-end-ins-->"
+    ],
+    "comments": [],
+    "stripped": "<!--amark-ins-->new<!--amark-end-ins--> <!--amark-del: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}-->old<!--amark-end-del--> <!--amark-ins: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}-->x<!--amark-end-ins-->\n"
+  },
+  {
+    "name": "current: thread with two replies",
+    "markdown": "<!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Q--><!--amark-reply: first--><!--amark-reply: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}@@second-->anchored<!--amark-end-->\n",
+    "markers": [
+      "<!--amark: {\"author\":\"Ann\",\"time\":\"2026-01-01T10:00:00Z\"}@@Q-->",
+      "<!--amark-reply: first-->",
+      "<!--amark-reply: {\"author\":\"Bob\",\"time\":\"2026-01-02T10:00:00Z\"}@@second-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "Q",
+        "author": "Ann",
+        "anchor": "anchored",
+        "replies": [
+          "first",
+          "second"
+        ]
+      }
+    ],
+    "stripped": "anchored\n"
+  },
+  {
+    "name": "current: nested threads",
+    "markdown": "<!--amark: outer-->a <!--amark: inner-->b<!--amark-end--> c<!--amark-end-->\n",
+    "markers": [
+      "<!--amark: outer-->",
+      "<!--amark: inner-->",
+      "<!--amark-end-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "outer",
+        "author": null,
+        "anchor": "a b c",
+        "replies": []
+      },
+      {
+        "body": "inner",
+        "author": null,
+        "anchor": "b",
+        "replies": []
+      }
+    ],
+    "stripped": "a b c\n"
+  },
+  {
+    "name": "cite: a citation comment is not a marker",
+    "markdown": "[^amark-3f2a9c1d]: [T](https://example.org) “quoted” <!-- amark-cite {\"source\":\"src_0123456789abcdef\"} -->\n",
+    "markers": [],
+    "comments": [],
+    "stripped": "[^amark-3f2a9c1d]: [T](https://example.org) “quoted” <!-- amark-cite {\"source\":\"src_0123456789abcdef\"} -->\n"
+  },
+  {
+    "name": "cite: without the space after <!-- it is still not a marker",
+    "markdown": "x <!--amark-cite {\"source\":\"src_0123456789abcdef\"}--> y\n",
+    "markers": [],
+    "comments": [],
+    "stripped": "x <!--amark-cite {\"source\":\"src_0123456789abcdef\"}--> y\n"
+  },
+  {
+    "name": "cite: is not an opener for a stray end",
+    "markdown": "<!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->x<!--amark-end-->\n",
+    "markers": [
+      "<!--amark-end-->"
+    ],
+    "comments": [],
+    "stripped": "<!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->x<!--amark-end-->\n"
+  },
+  {
+    "name": "cite: is not an end for a stray opener",
+    "markdown": "<!--amark: open-->x <!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->\n",
+    "markers": [
+      "<!--amark: open-->"
+    ],
+    "comments": [],
+    "stripped": "<!--amark: open-->x <!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->\n"
+  },
+  {
+    "name": "cite: a comment anchored on a citation",
+    "markdown": "[^amark-3f2a9c1d]: [T](https://example.org) <!--amark: check-->“quoted” <!-- amark-cite {\"source\":\"src_0123456789abcdef\"} --><!--amark-end-->\n",
+    "markers": [
+      "<!--amark: check-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "check",
+        "author": null,
+        "anchor": "“quoted” <!-- amark-cite {\"source\":\"src_0123456789abcdef\"} -->",
+        "replies": []
+      }
+    ],
+    "stripped": "[^amark-3f2a9c1d]: [T](https://example.org) “quoted” <!-- amark-cite {\"source\":\"src_0123456789abcdef\"} -->\n"
+  },
+  {
+    "name": "cite: a comment anchored on a citation without the space",
+    "markdown": "[^amark-3f2a9c1d]: [T](https://example.org) <!--amark: check-->“quoted” <!--amark-cite {\"source\":\"src_0123456789abcdef\"}--><!--amark-end-->\n",
+    "markers": [
+      "<!--amark: check-->",
+      "<!--amark-end-->"
+    ],
+    "comments": [
+      {
+        "body": "check",
+        "author": null,
+        "anchor": "“quoted” <!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->",
+        "replies": []
+      }
+    ],
+    "stripped": "[^amark-3f2a9c1d]: [T](https://example.org) “quoted” <!--amark-cite {\"source\":\"src_0123456789abcdef\"}-->\n"
+  },
+  {
+    "name": "other comments: the policy block of amark init",
+    "markdown": "<!-- amark:policy -->\ntext\n<!-- /amark:policy -->\n",
+    "markers": [],
+    "comments": [],
+    "stripped": "<!-- amark:policy -->\ntext\n<!-- /amark:policy -->\n"
+  },
+  {
+    "name": "other comments: look-alikes",
+    "markdown": "<!--amarkx: no--> <!-- amark: spaced --> <!--amark-endx--> <!--amark-insert--> <!--amark-reply--> <!--AMARK: caps--> <!--amark--> <!-- amark-end --> <!--amarkx-end-->\n",
+    "markers": [],
+    "comments": [],
+    "stripped": "<!--amarkx: no--> <!-- amark: spaced --> <!--amark-endx--> <!--amark-insert--> <!--amark-reply--> <!--AMARK: caps--> <!--amark--> <!-- amark-end --> <!--amarkx-end-->\n"
+  },
+  {
+    "name": "unbalanced: an opener alone is content",
+    "markdown": "a <!--amark: dangling-->b\n",
+    "markers": [
+      "<!--amark: dangling-->"
+    ],
+    "comments": [],
+    "stripped": "a <!--amark: dangling-->b\n"
+  }
+]

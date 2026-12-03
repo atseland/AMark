@@ -1,0 +1,66 @@
+[package]
+name = "amark"
+version = "0.1.0"
+description = "AMark: a Markdown editor with a browser and an agent"
+license = "MIT"
+edition = "2021"
+rust-version = "1.80"
+default-run = "amark"
+
+# The app is `amark`; the command line tool is built from src/bin/amark-cli.rs and installed as `amark`.
+[[bin]]
+name = "amark"
+path = "src/main.rs"
+
+[[bin]]
+name = "amark-cli"
+path = "src/bin/amark-cli.rs"
+
+[lib]
+name = "amark_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["unstable"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-single-instance = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+ignore = "0.4"
+trash = "5"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tempfile = "3"
+rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
+axum = "0.8.9"
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "process", "io-util", "sync", "time", "macros", "signal"] }
+tokio-util = "0.7.19"
+schemars = "1.2.3"
+base64 = "0.23.1"
+libc = "0.2.191"
+regex = "1.13.2"
+notify = "8"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+reqwest = { version = "0.13.3", default-features = false, features = ["rustls", "stream"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+ammonia = "4.1.9"
+toml_edit = "0.25.5"
+globset = "0.4.19"
+sha2 = "0.11"
+unicode-normalization = "0.1"
+caseless = "0.2.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLAuthenticationChallenge", "NSURLCredential", "NSURLProtectionSpace", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSValue"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSImageRep", "NSWindow", "NSResponder", "NSView", "NSEvent", "NSTextInputClient", "NSTextInputContext", "NSGraphicsContext", "NSApplication"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKDownload", "WKDownloadDelegate", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKUIDelegate", "WKSecurityOrigin", "WKFindConfiguration", "WKFindResult", "WKPreferences", "WKWebViewConfiguration", "WKOpenPanelParameters"] }
+
+[dev-dependencies]
+proptest = "1"

@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # package.json names no packageManager, so the pnpm major is given here.
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      # The current LTS line.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  rust:
+    # macOS only: the app is built on WKWebView and AppKit.
+    name: Rust
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The export tests skip themselves without pandoc; running it here makes a missing one fail the job.
+      - name: Install pandoc
+        run: |
+          brew install pandoc
+          pandoc="$(brew --prefix)/bin/pandoc"
+          "$pandoc" --version
+          echo "AMARK_PANDOC=$pandoc" >> "$GITHUB_ENV"
+
+      # No frontend build is needed first: without Tauri's `custom-protocol` feature (which only
+      # `tauri build` turns on) and with a `devUrl` configured, nothing from `dist/` is embedded.
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+
+      - name: Test
+        run: cargo test
+        working-directory: src-tauri

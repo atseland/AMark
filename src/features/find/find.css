@@ -1,0 +1,9 @@
+/* Find highlights, shared by the Formatted (ProseMirror) and Source (CodeMirror) views. */
+.amark-find-match {
+  background: var(--find);
+  border-radius: 2px;
+}
+.amark-find-current {
+  background: var(--find-current);
+  outline: 2px solid var(--find-edge);
+}

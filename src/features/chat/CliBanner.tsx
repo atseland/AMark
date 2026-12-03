@@ -1,0 +1,72 @@
+/** Claude Code is missing or not signed in: what to do, with the command ready to copy. */
+import { useRef, useState } from "react";
+import { Icon } from "../../components/Icon";
+import { browserIpc, errorMessage } from "../../lib/ipc";
+import { useUi } from "../../stores/ui";
+import { useChat } from "./store";
+
+export const LOGIN_COMMAND = "claude auth login";
+export const INSTALL_URL = "https://claude.com/claude-code";
+
+function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const code = useRef<HTMLElement>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      // Leave it selected, so that the keyboard can copy it.
+      if (code.current) window.getSelection()?.selectAllChildren(code.current);
+      useUi.getState().notify(`Could not copy (${errorMessage(e)}). The command is selected: press ⌘C.`, "error");
+    }
+  };
+  return (
+    <div className="mt-1 flex items-center gap-1.5">
+      <code ref={code} className="min-w-0 flex-1 rounded bg-[var(--code-bg)] px-2 py-1 font-mono text-[12px] [overflow-wrap:anywhere] select-text">{text}</code>
+      <button type="button" data-testid="chat-cli-copy" onClick={() => void copy()} className="min-h-6 shrink-0 rounded border border-control bg-bg px-2 text-[12px] hover:bg-hover">
+        <span role="status">{copied ? "Copied" : "Copy"}</span>
+      </button>
+    </div>
+  );
+}
+
+export function CliBanner() {
+  const cli = useChat((s) => s.cli);
+  const checking = useChat((s) => s.checking);
+  const rechecked = useChat((s) => s.rechecked);
+  const check = useChat((s) => s.checkCli);
+  if (!cli || (cli.found && cli.loggedIn)) return null;
+  // Our own hints say what the steps below say; anything else is the reason the check failed.
+  const reason = cli.hint && !cli.hint.includes(LOGIN_COMMAND) ? cli.hint : null;
+  return (
+    <div className="m-3 rounded-md border border-warning bg-warning/10 p-3 text-[12.5px]" data-testid="chat-cli-banner">
+      <div className="mb-1 flex items-center gap-1.5 font-medium text-warning">
+        <Icon name="alert" size={13} />
+        {cli.found ? "Claude Code is not signed in" : "Claude Code was not found"}
+      </div>
+      {!cli.found && (
+        <p className="text-muted">
+          Install it from{" "}
+          <button type="button" data-testid="chat-cli-install" onClick={() => void browserIpc.openExternal(INSTALL_URL)} className="text-accent underline underline-offset-2">
+            claude.com/claude-code
+          </button>
+          , then sign in. In a terminal:
+        </p>
+      )}
+      {cli.found && <p className="text-muted">Sign in by running this in a terminal:</p>}
+      <Command text={LOGIN_COMMAND} />
+      {reason && <p className="mt-1 break-words text-muted">{reason}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" data-testid="chat-cli-check" disabled={checking} onClick={() => void check(true)} className="flex min-h-6 items-center gap-1.5 rounded border border-control bg-bg px-2 py-0.5 text-[12px] hover:bg-hover disabled:opacity-60">
+          {checking && <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border border-faint border-t-accent" aria-hidden="true" />}
+          {checking ? "Checking…" : "Check again"}
+        </button>
+        <span role="status" className="text-[12px] text-muted" data-testid="chat-cli-result">
+          {rechecked && !checking ? (cli.found ? "Still not signed in." : "Still not found.") : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
