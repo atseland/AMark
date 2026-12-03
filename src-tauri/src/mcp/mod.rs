@@ -15,6 +15,7 @@ pub mod policy;
 pub mod registry;
 
 use crate::agent::host::{self, Host};
+use crate::agent::items::Call;
 use crate::agent::provider::ConsentPath;
 use auth::{Credentials, Principal};
 use axum::{
@@ -134,7 +135,7 @@ struct Access {
 
 /// The page-read check of a tool that hands page content to the agent without an approval of its
 /// own: the page's site must be allowed for the chat, else the user is asked.
-async fn authorize_read(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>) -> Result<Access, String> {
+async fn authorize_read(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>, call: &Call) -> Result<Access, String> {
     let explicit = args.get("tab").and_then(Value::as_u64).and_then(|t| u32::try_from(t).ok());
     // An unknown tab: let the tool itself say so.
     let Some((tab, url)) = host.tab_page(explicit).await else { return Ok(Access::default()) };
@@ -149,21 +150,21 @@ async fn authorize_read(host: &Host, def: &'static ToolDef, args: &Map<String, V
     let Some(site) = policy::site_of(&url) else { return Ok(allowed) };
     if reader.may_read(&site) {
         if let (Some(session), false) = (session, reader.trusted) {
-            host.agent().note_read(host, session, &tool_name, &input, &site);
+            host.agent().note_read(host, session, call, &tool_name, &input, &site);
         }
         return Ok(allowed);
     }
     let Some(session) = session else {
         return Err(format!("{} would read a page of {site}, which needs the user's approval, and this caller has no chat session to ask in.", def.name));
     };
-    host.agent().request_site_access(host, session, &tool_name, &input, tab, &site).await?;
+    host.agent().request_site_access(host, session, call, &tool_name, &input, tab, &site).await?;
     // Whatever the answer recorded, this call has it.
     Ok(Access { tab: Some(tab), once_site: Some(site), ..Access::default() })
 }
 
 /// A call that gives away, or builds on, what captured pages hold: the sites their text came from
 /// must be readable in the chat, as for the live page, else the user is asked.
-async fn authorize_captures(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>, needs: &[crate::sources::grant::Need]) -> Result<Access, String> {
+async fn authorize_captures(host: &Host, def: &'static ToolDef, args: &Map<String, Value>, session: Option<&str>, call: &Call, needs: &[crate::sources::grant::Need]) -> Result<Access, String> {
     let reader = Reader { host, session, trusted: autonomy(host) == policy::Autonomy::Trusted, once: None };
     let mut once: Vec<String> = Vec::new();
     let tool_name = format!("mcp__amark__{}", def.name);
@@ -171,14 +172,14 @@ async fn authorize_captures(host: &Host, def: &'static ToolDef, args: &Map<Strin
     for need in needs {
         if need.granted(&|site| reader.may_read(site) || once.iter().any(|o| o == site)) {
             if let (Some(session), false) = (session, reader.trusted || once.iter().any(|o| o == &need.site)) {
-                host.agent().note_read(host, session, &tool_name, &input, &need.site);
+                host.agent().note_read(host, session, call, &tool_name, &input, &need.site);
             }
             continue;
         }
         let Some(session) = session else {
             return Err(format!("{} would read a captured page of {}, which needs the user's approval, and this caller has no chat session to ask in.", def.name, need.site));
         };
-        host.agent().request_capture_access(host, session, &tool_name, &input, &need.site, &need.url).await?;
+        host.agent().request_capture_access(host, session, call, &tool_name, &input, &need.site, &need.url).await?;
         once.push(need.site.clone());
     }
     Ok(Access { once_captures: once, ..Access::default() })
@@ -242,12 +243,14 @@ async fn authorize(host: &Host, def: &'static ToolDef, args: &Map<String, Value>
         Some(Principal::Session(s)) => Some(s.as_str()),
         _ => None,
     };
+    // This request, which does not say which of the agent's calls it is (`Call::Request`).
+    let call = Call::request();
     if policy::reads_page(def.name) {
-        return authorize_read(host, def, args, session).await;
+        return authorize_read(host, def, args, session, &call).await;
     }
     if !crate::sources::tools::sources_read_by(def.name, args).is_empty() {
         let needs = crate::sources::tools::needs_of(&crate::sources::store(), def.name, args);
-        return authorize_captures(host, def, args, session, &needs).await;
+        return authorize_captures(host, def, args, session, &call, &needs).await;
     }
     if def.route == Route::Approve || !matches!(def.policy, Policy::Ask | Policy::Nav | Policy::Source) {
         return Ok(Access::default());
@@ -271,7 +274,7 @@ async fn authorize(host: &Host, def: &'static ToolDef, args: &Map<String, Value>
             _ => Err(format!("{} needs the user's approval and this caller has no chat session to ask in.", def.name)),
         };
     };
-    let decision = mgr.request_approval(host, Some(session), &tool_name, input.clone(), None).await;
+    let decision = mgr.request_approval(host, Some(session), &tool_name, input.clone(), &call).await;
     if decision.get("behavior").and_then(Value::as_str) == Some("allow") {
         // The approval just given, with the tab it was given for. If an identical call of this chat
         // used it up in the meantime, this one has no approval of its own.
@@ -495,7 +498,7 @@ impl AmarkServer {
                 let tool_name = args.get("tool_name").and_then(Value::as_str).unwrap_or("").to_owned();
                 let input = args.get("input").cloned().unwrap_or(Value::Object(Map::new()));
                 let tool_use_id = args.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
-                let decision = self.host.agent().request_approval(&self.host, session.as_deref(), &tool_name, input, tool_use_id.as_deref()).await;
+                let decision = self.host.agent().request_approval(&self.host, session.as_deref(), &tool_name, input, &Call::of(tool_use_id.as_deref())).await;
                 CallToolResult::success(vec![ContentBlock::text(decision.to_string())]).into()
             }
         }

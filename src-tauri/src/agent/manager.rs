@@ -6,7 +6,7 @@ use crate::sync::LockExt;
 use super::cards::{self, Card, CardElement, CardTab};
 use super::guard_check;
 use super::host::Host;
-use super::items::{Attachment, Change, Item, ImageRef, Reducer, UsedPermission};
+use super::items::{Attachment, Call, Change, Item, ImageRef, Reducer, UsedPermission};
 use super::message::{self, Image};
 use super::parser::Parsed;
 use super::provider::child::{self, kill_group, ProcessHandle};
@@ -256,9 +256,9 @@ impl AgentManager {
     }
 
     /// A call reads a page of `site` without a card because of an earlier permission: say so on its row.
-    pub fn note_read(&self, host: &Host, session_id: &str, tool_name: &str, input: &Value, site: &str) {
+    pub fn note_read(&self, host: &Host, session_id: &str, call: &Call, tool_name: &str, input: &Value, site: &str) {
         if let Some(p) = self.approvals.allowing(session_id, &crate::mcp::policy::site_rule(site)) {
-            self.mutate(host, session_id, |r| r.mark_allowed(None, tool_name, input, used(p)));
+            self.mutate(host, session_id, |r| r.mark_allowed(call, tool_name, input, used(p)));
         }
     }
 
@@ -800,14 +800,15 @@ impl AgentManager {
 
     /// Entry point of the `approve` MCP tool (Claude's permission prompt) and of the server-side
     /// check in `mcp::dispatch`. Resolves to the JSON the permission prompt tool must return.
-    pub async fn request_approval(&self, host: &Host, session_id: Option<&str>, tool_name: &str, input: Value, tool_use_id: Option<&str>) -> Value {
+    /// `call`: which call of the agent this is, for the chat to put the card on its row.
+    pub async fn request_approval(&self, host: &Host, session_id: Option<&str>, tool_name: &str, input: Value, call: &Call) -> Value {
         let Some(session_id) = session_id.filter(|s| self.has_session(s)) else {
             return approvals::deny_json("AMark could not match this request to an active chat session, so it cannot ask the user.");
         };
         // The agent edit policy comes before any card or standing permission.
         let cwd = store::session_get(db(host), session_id).ok().flatten().map(|r| r.cwd);
         if let Some(reason) = cwd.as_deref().and_then(|c| guard_check::blocked(std::path::Path::new(c), tool_name, &input)) {
-            self.mutate(host, session_id, |r| r.add_blocked(tool_name, tool_use_id, &input, &reason));
+            self.mutate(host, session_id, |r| r.add_blocked(tool_name, call, &input, &reason));
             return approvals::deny_json(&reason);
         }
         // The rules that allow without a card are about AMark's own tools: an agent's tool that
@@ -897,7 +898,7 @@ impl AgentManager {
             if is_ours {
                 self.approvals.grant(session_id, tool_name, &input, bound);
             }
-            self.mutate(host, session_id, |r| r.mark_allowed(tool_use_id, tool_name, &input, used(permission)));
+            self.mutate(host, session_id, |r| r.mark_allowed(call, tool_name, &input, used(permission)));
             return approvals::allow_json(&input);
         }
         let mut card = Card {
@@ -941,7 +942,7 @@ impl AgentManager {
         };
         // A file-writing call is approved for the file the card names (`cards::WriteBinding`).
         let written = cards::WriteBinding::of(tool_name, &input, &folder, &home).map(|w| cards::WriteBinding { warning: card.warning.clone(), ..w });
-        let choice = self.ask(host, session_id, offer, tool_name, tool_use_id, &input, card).await;
+        let choice = self.ask(host, session_id, offer, tool_name, call, &input, card).await;
         drop(outline);
         drop(waiting);
         // The agent writes after this answer (Claude Code and Codex by themselves, an ACP agent
@@ -963,12 +964,12 @@ impl AgentManager {
 
     /// Shows an approval card and waits for the user's answer (or for the wait to end).
     #[allow(clippy::too_many_arguments)]
-    async fn ask(&self, host: &Host, session_id: &str, offer: Offer, tool_name: &str, tool_use_id: Option<&str>, input: &Value, card: Card) -> Choice {
+    async fn ask(&self, host: &Host, session_id: &str, offer: Offer, tool_name: &str, call: &Call, input: &Value, card: Card) -> Choice {
         let (approval_id, rx) = self.approvals.register(session_id, offer);
         debug_log_line(&format!("# approval requested: {tool_name} ({approval_id})"));
         let wait = self.card_wait(host, session_id);
         let expires_at = chrono::Utc::now().timestamp_millis().saturating_add(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX));
-        self.mutate(host, session_id, |r| r.add_approval(&approval_id, tool_name, tool_use_id, input, card, Some(expires_at)));
+        self.mutate(host, session_id, |r| r.add_approval(&approval_id, tool_name, call, input, card, Some(expires_at)));
         // If the request is abandoned (cancelled by the client, dropped), the card must not stay open.
         let mut guard = PendingGuard { manager: self, host: host.clone(), session_id: session_id.to_owned(), approval_id: approval_id.clone(), answered: false };
         let answer = match tokio::time::timeout(wait, rx).await {
@@ -998,7 +999,8 @@ impl AgentManager {
     /// Asks the user whether this chat may read a page of `site` (a tab the agent was never given).
     /// `Ok(())`: this call may run; the answer's permission (the turn, or the chat) is recorded.
     /// The card names the tab, and the call then runs on that tab.
-    pub async fn request_site_access(&self, host: &Host, session_id: &str, tool_name: &str, input: &Value, tab: u32, site: &str) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn request_site_access(&self, host: &Host, session_id: &str, call: &Call, tool_name: &str, input: &Value, tab: u32, site: &str) -> Result<(), String> {
         let (title, url) = host.tab_info(tab).unwrap_or_default();
         let card = Card {
             tab: Some(CardTab { id: tab, title: cards::plain(&title, 120), url }),
@@ -1006,23 +1008,25 @@ impl AgentManager {
             ..Default::default()
         };
         let waiting = host.agent_uses(tab, crate::browser::AgentUse::Waiting);
-        let answer = self.ask_to_read(host, session_id, tool_name, input, site, card).await;
+        let answer = self.ask_to_read(host, session_id, call, tool_name, input, site, card).await;
         drop(waiting);
         answer
     }
 
     /// As [`Self::request_site_access`], for a page captured earlier: its stored text is read
     /// under the same grant as the live site.
-    pub async fn request_capture_access(&self, host: &Host, session_id: &str, tool_name: &str, input: &Value, site: &str, page: &str) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn request_capture_access(&self, host: &Host, session_id: &str, call: &Call, tool_name: &str, input: &Value, site: &str, page: &str) -> Result<(), String> {
         let card = Card {
             captured_page: Some(page.to_owned()),
             why: Some(format!("you have not let the agent read {site} in this chat, and this is a stored copy of a page there")),
             ..Default::default()
         };
-        self.ask_to_read(host, session_id, tool_name, input, site, card).await
+        self.ask_to_read(host, session_id, call, tool_name, input, site, card).await
     }
 
-    async fn ask_to_read(&self, host: &Host, session_id: &str, tool_name: &str, input: &Value, site: &str, mut card: Card) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_to_read(&self, host: &Host, session_id: &str, call: &Call, tool_name: &str, input: &Value, site: &str, mut card: Card) -> Result<(), String> {
         if !self.has_session(session_id) {
             return Err("AMark could not match this request to an active chat session, so it cannot ask the user.".into());
         }
@@ -1030,7 +1034,7 @@ impl AgentManager {
         card.site = Some(site.to_owned());
         card.always = offer.always.as_ref().map(|s| s.label.clone());
         card.allow_turn = offer.turn.is_some();
-        match self.ask(host, session_id, offer, tool_name, None, input, card).await {
+        match self.ask(host, session_id, offer, tool_name, call, input, card).await {
             Choice::Once | Choice::Turn | Choice::Session => Ok(()),
             other => Err(approvals::decision_for(other, input).get("message").and_then(Value::as_str).unwrap_or("The user did not allow this.").to_owned()),
         }
@@ -1196,7 +1200,7 @@ impl SessionLink {
         if self.provider.consent_path() == ConsentPath::ServerSide && tool_name.starts_with("mcp__amark__") {
             return Decision::Allow;
         }
-        let answer = self.manager.request_approval(&self.host, Some(&self.session_id), tool_name, input, tool_use_id).await;
+        let answer = self.manager.request_approval(&self.host, Some(&self.session_id), tool_name, input, &Call::of(tool_use_id)).await;
         match answer.get("behavior").and_then(Value::as_str) {
             Some("allow") => Decision::Allow,
             _ => Decision::Deny(answer.get("message").and_then(Value::as_str).unwrap_or("The user did not allow this action.").to_owned()),

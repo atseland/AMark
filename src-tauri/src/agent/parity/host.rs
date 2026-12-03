@@ -308,14 +308,14 @@ impl World {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(30), done).await.expect("the call did not end")
+        tokio::time::timeout(turn_timeout(), done).await.expect("the call did not end")
     }
 
     /// Meets cards (and, once `stop_after` is on screen, presses Stop) until the turn is over.
     /// `while_waiting` runs once, when the first card is up and before it is answered.
     pub async fn until_idle(&mut self, session: &str, replies: &mut VecDeque<Reply>, mut stop_after: Option<&str>, mut while_waiting: Option<WhileWaiting>) {
         loop {
-            let (event, payload) = tokio::time::timeout(Duration::from_secs(30), self.events.recv())
+            let (event, payload) = tokio::time::timeout(turn_timeout(), self.events.recv())
                 .await
                 .unwrap_or_else(|_| panic!("the turn did not end; items: {:#?}", self.items(session)))
                 .expect("the app went away");
@@ -335,4 +335,12 @@ impl World {
             }
         }
     }
+}
+
+/// How long the harness waits for a call or for the next event of a turn: 30 s, or
+/// `AMARK_PARITY_TURN_SECS` on a slow machine (a run that ends here is a starved harness, not a
+/// result of the scenario).
+fn turn_timeout() -> Duration {
+    let secs = std::env::var("AMARK_PARITY_TURN_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
+    Duration::from_secs(secs)
 }

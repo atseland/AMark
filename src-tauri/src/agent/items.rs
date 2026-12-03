@@ -43,13 +43,59 @@ pub struct UsedPermission {
     pub withdrawn: bool,
 }
 
+/// Which call of the agent an approval, a refusal or a standing permission is about.
+///
+/// These come from AMark's side (the permission prompt, the MCP server, an agent's approval
+/// request), the rows from the agent's stream: two channels with no order between them. Either may
+/// be first, so an item never goes to "the newest row that looks like it" (when the stream is
+/// behind, that is the call before), but to the row of its call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Call {
+    /// The agent said which call (Claude's permission prompt, an agent's own approval request).
+    Use(String),
+    /// One request to AMark's MCP server, which does not say which call it is: it is the first
+    /// row of that tool and input that no other request has claimed, in the order both came.
+    Request(u64),
+}
+
+impl Call {
+    /// A new request to the MCP server.
+    pub fn request() -> Call {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Call::Request(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// The agent's id of the call, or a new request when it gave none.
+    pub fn of(tool_use_id: Option<&str>) -> Call {
+        tool_use_id.map_or_else(Call::request, |t| Call::Use(t.to_owned()))
+    }
+
+    fn tool_use_id(&self) -> Option<&str> {
+        match self {
+            Call::Use(t) => Some(t),
+            Call::Request(_) => None,
+        }
+    }
+}
+
 /// Something known about a call before its row is complete in the stream.
 #[derive(Debug, Clone)]
 enum Note {
-    /// This approval card is about the call.
-    Card(String),
+    /// This card (item id) is about the call.
+    Card(i64),
     /// An earlier permission let the call run.
     Allowed(UsedPermission),
+    /// The edit policy refused the call (tool name, input, reason): the refusal is added after the row.
+    Blocked(String, Value, String),
+}
+
+/// A note waiting for the row of its call.
+#[derive(Debug)]
+struct Pending {
+    call: Call,
+    name: String,
+    canon: String,
+    note: Note,
 }
 
 /// Text attached to a user message next to what they typed (the editor selection).
@@ -155,8 +201,10 @@ pub struct Reducer {
     blocks: HashMap<(String, u64), i64>,
     streamed: HashSet<String>,
     tools: HashMap<String, i64>,
-    /// Notes for calls (tool name, canonical input) whose row has not arrived yet.
-    notes: Vec<(String, String, Note)>,
+    /// Notes for calls whose row has not arrived yet, in the order they came.
+    notes: Vec<Pending>,
+    /// MCP requests ([`Call::Request`]) and the rows they were found to be.
+    claimed: HashMap<u64, i64>,
 }
 
 impl Default for Reducer {
@@ -174,7 +222,7 @@ impl Reducer {
             .filter(|i| i.kind == ItemKind::Tool)
             .filter_map(|i| i.tool_use_id.clone().map(|t| (t, i.id)))
             .collect();
-        Reducer { items, next_id, blocks: HashMap::new(), streamed: HashSet::new(), tools, notes: Vec::new() }
+        Reducer { items, next_id, blocks: HashMap::new(), streamed: HashSet::new(), tools, notes: Vec::new(), claimed: HashMap::new() }
     }
 
     fn push(&mut self, kind: ItemKind) -> usize {
@@ -217,15 +265,23 @@ impl Reducer {
 
     /// A tool call AMark refused by itself (the agent edit policy): shown like an approval card
     /// without buttons, `text` holds the reason the agent got.
-    pub fn add_blocked(&mut self, tool_name: &str, tool_use_id: Option<&str>, input: &Value, reason: &str) -> Vec<Change> {
+    ///
+    /// The refusal stands where it comes and is never folded into its row (`renderItems`), so it
+    /// is added right after that row: now if the row is there, else when it arrives (a refusal
+    /// whose row never comes is added when the turn ends). Nothing waits on it.
+    pub fn add_blocked(&mut self, tool_name: &str, call: &Call, input: &Value, reason: &str) -> Vec<Change> {
+        self.note(call, tool_name, input, Note::Blocked(tool_name.to_owned(), input.clone(), reason.to_owned()))
+    }
+
+    fn push_blocked(&mut self, tool_name: &str, tool_use_id: Option<String>, input: &Value, reason: &str) -> Change {
         let at = self.push(ItemKind::Approval);
         let it = &mut self.items[at];
         it.name = Some(tool_name.to_owned());
-        it.tool_use_id = tool_use_id.map(str::to_owned);
+        it.tool_use_id = tool_use_id;
         it.input = Some(input.clone());
         it.text = Some(reason.to_owned());
         it.status = Some("blocked".into());
-        vec![Change::Upsert(it.clone())]
+        Change::Upsert(it.clone())
     }
 
     pub fn add_error(&mut self, text: &str) -> Vec<Change> {
@@ -240,19 +296,20 @@ impl Reducer {
         vec![Change::Upsert(self.items[at].clone())]
     }
 
-    pub fn add_approval(&mut self, approval_id: &str, tool_name: &str, tool_use_id: Option<&str>, input: &Value, card: Card, expires_at: Option<i64>) -> Vec<Change> {
+    pub fn add_approval(&mut self, approval_id: &str, tool_name: &str, call: &Call, input: &Value, card: Card, expires_at: Option<i64>) -> Vec<Change> {
         let at = self.push(ItemKind::Approval);
         let it = &mut self.items[at];
         it.expires_at = expires_at;
         it.approval_id = Some(approval_id.to_owned());
         it.name = Some(tool_name.to_owned());
-        it.tool_use_id = tool_use_id.map(str::to_owned);
+        it.tool_use_id = call.tool_use_id().map(str::to_owned);
         it.input = Some(input.clone());
         it.card = Some(card);
         it.status = Some("pending".into());
+        let id = it.id;
         let mut out = vec![Change::Upsert(it.clone())];
-        if tool_use_id.is_none() {
-            out.extend(self.note(tool_name, input, Note::Card(approval_id.to_owned())));
+        if matches!(call, Call::Request(_)) {
+            out.extend(self.note(call, tool_name, input, Note::Card(id)));
         }
         out
     }
@@ -267,16 +324,9 @@ impl Reducer {
         vec![Change::Upsert(it.clone())]
     }
 
-    /// An earlier permission let a call run: mark its row (`tool_use_id`, else the running call of
-    /// this name and input).
-    pub fn mark_allowed(&mut self, tool_use_id: Option<&str>, tool_name: &str, input: &Value, permission: UsedPermission) -> Vec<Change> {
-        match tool_use_id.and_then(|t| self.tools.get(t)).and_then(|&i| self.pos(i)) {
-            Some(at) => {
-                self.items[at].permission = Some(permission);
-                vec![Change::Upsert(self.items[at].clone())]
-            }
-            None => self.note(tool_name, input, Note::Allowed(permission)),
-        }
+    /// An earlier permission let a call run: mark its row (now, or when it arrives).
+    pub fn mark_allowed(&mut self, call: &Call, tool_name: &str, input: &Value, permission: UsedPermission) -> Vec<Change> {
+        self.note(call, tool_name, input, Note::Allowed(permission))
     }
 
     /// The user took a permission back: items that speak of it say so.
@@ -291,15 +341,29 @@ impl Reducer {
         out
     }
 
-    /// The running row of a call with this name and input that `note` does not already speak of.
-    fn running_call(&self, tool_name: &str, canon: &str, note: &Note) -> Option<usize> {
-        self.items.iter().rposition(|i| {
-            i.kind == ItemKind::Tool
-                && i.status.as_deref() == Some("running")
-                && i.name.as_deref() == Some(tool_name)
-                && i.input.as_ref().is_some_and(|v| canonical_json(v) == canon)
-                && !matches!(note, Note::Allowed(_) if i.permission.is_some())
-        })
+    /// The row a request is about: the one it claimed, else the first running row of this name
+    /// and input that no request has claimed (requests and rows come in the order of the calls).
+    fn row_of_request(&mut self, request: u64, tool_name: &str, canon: &str) -> Option<usize> {
+        if let Some(&id) = self.claimed.get(&request) {
+            return self.pos(id);
+        }
+        let at = self.items.iter().position(|i| self.awaits_request(i, tool_name, canon))?;
+        self.claimed.insert(request, self.items[at].id);
+        Some(at)
+    }
+
+    /// Can a request of this tool and input still be about the row `i`? Not when another request
+    /// was, the call is over (it ends after its request, so its result never comes first), or
+    /// the agent's own approval request for it was refused (the call never reaches the server).
+    fn awaits_request(&self, i: &Item, tool_name: &str, canon: &str) -> bool {
+        i.kind == ItemKind::Tool
+            && i.status.as_deref() == Some("running")
+            && i.name.as_deref() == Some(tool_name)
+            && i.input.as_ref().is_some_and(|v| canonical_json(v) == canon)
+            && !self.claimed.values().any(|&c| c == i.id)
+            && !self.items.iter().any(|c| {
+                c.kind == ItemKind::Approval && c.tool_use_id.is_some() && c.tool_use_id == i.tool_use_id && matches!(c.status.as_deref(), Some("denied" | "cancelled" | "expired" | "blocked"))
+            })
     }
 
     fn apply_note(&mut self, at: usize, note: Note) -> Option<Change> {
@@ -308,36 +372,53 @@ impl Reducer {
                 self.items[at].permission = Some(p);
                 Some(Change::Upsert(self.items[at].clone()))
             }
-            Note::Card(approval_id) => {
+            Note::Blocked(name, input, reason) => {
+                let id = self.items[at].tool_use_id.clone();
+                Some(self.push_blocked(&name, id, &input, &reason))
+            }
+            Note::Card(card) => {
                 let id = self.items[at].tool_use_id.clone()?;
-                let card = self.items.iter_mut().find(|i| i.approval_id.as_deref() == Some(&approval_id))?;
+                let card = self.items.iter_mut().find(|i| i.id == card)?;
                 card.tool_use_id = Some(id);
                 Some(Change::Upsert(card.clone()))
             }
         }
     }
 
-    fn note(&mut self, tool_name: &str, input: &Value, note: Note) -> Vec<Change> {
+    fn note(&mut self, call: &Call, tool_name: &str, input: &Value, note: Note) -> Vec<Change> {
         let canon = canonical_json(input);
-        match self.running_call(tool_name, &canon, &note) {
+        let at = match call {
+            Call::Use(t) => self.tools.get(t).copied().and_then(|id| self.pos(id)),
+            Call::Request(r) => self.row_of_request(*r, tool_name, &canon),
+        };
+        match at {
             Some(at) => self.apply_note(at, note).into_iter().collect(),
             None => {
-                self.notes.push((tool_name.to_owned(), canon, note));
+                self.notes.push(Pending { call: call.clone(), name: tool_name.to_owned(), canon, note });
                 vec![]
             }
         }
     }
 
-    /// The input of the row at `at` is known now: what waited for it.
+    /// The row at `at` is known now (with its input, if the stream has said it): what waited for it.
     fn take_notes(&mut self, at: usize) -> Vec<Change> {
         let it = &self.items[at];
-        let (Some(name), Some(input)) = (it.name.clone(), it.input.as_ref()) else { return vec![] };
-        let canon = canonical_json(input);
+        let row = it.id;
+        let id = it.tool_use_id.clone();
+        let named = |p: &Pending| matches!((&p.call, &id), (Call::Use(t), Some(id)) if t == id);
+        // The first request still waiting for a row like this one.
+        let request = self.notes.iter().find_map(|p| match p.call {
+            Call::Request(r) if self.awaits_request(it, &p.name, &p.canon) => Some(r),
+            _ => None,
+        });
+        if let Some(r) = request {
+            self.claimed.insert(r, row);
+        }
         let mut mine = Vec::new();
-        self.notes.retain(|(n, c, note)| {
-            let hit = *n == name && *c == canon;
+        self.notes.retain(|p| {
+            let hit = named(p) || matches!(p.call, Call::Request(r) if Some(r) == request);
             if hit {
-                mine.push(note.clone());
+                mine.push(p.note.clone());
             }
             !hit
         });
@@ -376,7 +457,13 @@ impl Reducer {
         }
         self.blocks.clear();
         self.streamed.clear();
-        self.notes.clear();
+        // Refusals whose row never came.
+        for p in std::mem::take(&mut self.notes) {
+            if let Note::Blocked(name, input, reason) = p.note {
+                out.push(self.push_blocked(&name, p.call.tool_use_id().map(str::to_owned), &input, &reason));
+            }
+        }
+        self.claimed.clear();
         out.extend(self.cancel_pending_approvals());
         out
     }
@@ -608,7 +695,7 @@ mod tests {
     fn interrupt_marks_running_tools_and_expires_approvals() {
         let mut r = Reducer::default();
         feed(&mut r, &[r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#]);
-        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({"command":"ls"}), Card::default(), None);
+        r.add_approval("ap1", "Bash", &Call::Use("t".into()), &serde_json::json!({"command":"ls"}), Card::default(), None);
         let ch = r.finish_turn(true);
         assert_eq!(r.items[0].status.as_deref(), Some("interrupted"));
         assert_eq!(r.items[1].status.as_deref(), Some("cancelled"));
@@ -635,7 +722,7 @@ mod tests {
     #[test]
     fn resolve_approval_updates_item() {
         let mut r = Reducer::default();
-        r.add_approval("a1", "Bash", Some("t"), &serde_json::json!({}), Card::default(), None);
+        r.add_approval("a1", "Bash", &Call::Use("t".into()), &serde_json::json!({}), Card::default(), None);
         let ch = r.resolve_approval("a1", "allowed", None);
         assert_eq!(ch.len(), 1);
         assert_eq!(r.items[0].status.as_deref(), Some("allowed"));
@@ -649,17 +736,18 @@ mod tests {
         let name = "mcp__amark__browser_snapshot";
         let input = serde_json::json!({"max_chars": 9, "tab": 1});
         let used = UsedPermission { id: "p1".into(), label: "read".into(), withdrawn: false };
+        let request = Call::Request(1);
         // The row first.
         let mut r = Reducer::default();
         feed(&mut r, &[CALL]);
-        r.add_approval("a1", name, None, &input, Card::default(), None);
+        r.add_approval("a1", name, &request, &input, Card::default(), None);
         assert_eq!(r.items[1].tool_use_id.as_deref(), Some("t"));
-        r.mark_allowed(None, name, &input, used.clone());
+        r.mark_allowed(&request, name, &input, used.clone());
         assert_eq!(r.items[0].permission.as_ref(), Some(&used));
         // The server was faster than the reading of the stream.
         let mut r = Reducer::default();
-        r.add_approval("a1", name, None, &input, Card::default(), None);
-        r.mark_allowed(None, name, &input, used.clone());
+        r.add_approval("a1", name, &request, &input, Card::default(), None);
+        r.mark_allowed(&request, name, &input, used.clone());
         feed(&mut r, &[CALL]);
         let tool = r.items.iter().find(|i| i.kind == ItemKind::Tool).unwrap();
         assert_eq!(tool.permission.as_ref(), Some(&used));
@@ -672,15 +760,111 @@ mod tests {
         // A call of another input is not the same call.
         let mut r = Reducer::default();
         feed(&mut r, &[CALL]);
-        r.mark_allowed(None, name, &serde_json::json!({"tab": 2}), used);
+        r.mark_allowed(&Call::Request(2), name, &serde_json::json!({"tab": 2}), used);
         assert!(r.items[0].permission.is_none());
+    }
+
+    fn snapshot(id: &str) -> String {
+        format!(r#"{{"type":"assistant","message":{{"id":"m{id}","content":[{{"type":"tool_use","id":"{id}","name":"mcp__amark__browser_snapshot","input":{{}}}}]}}}}"#)
+    }
+    fn done(id: &str) -> String {
+        format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","content":"page","is_error":false}}]}}}}"#)
+    }
+
+    /// Two identical calls: the first asked (a card), the second ran on the permission its answer
+    /// gave. Whatever the order in which the stream and the server reach the chat, the permission
+    /// is shown on the second row and the card belongs to the first (CI found the second request
+    /// marking the first row, whose result the stream had not delivered yet).
+    #[test]
+    fn identical_calls_keep_their_own_card_and_permission_in_every_order() {
+        let name = "mcp__amark__browser_snapshot";
+        let input = serde_json::json!({});
+        let used = UsedPermission { id: "p1".into(), label: "read".into(), withdrawn: false };
+        enum Ev {
+            Line(String),
+            Card,
+            Allowed,
+        }
+        let (one, two) = (Call::Request(1), Call::Request(2));
+        // The order of each channel is fixed: the stream says row 1, its result, row 2; the
+        // server asks for call 1, then lets call 2 run. Every merge of the two in which the card
+        // comes before the result of its call (the call ends after its answer, so it always does).
+        let stream = || vec![Ev::Line(snapshot("t1")), Ev::Line(done("t1")), Ev::Line(snapshot("t2"))];
+        let possible = |m: &Vec<bool>| m.iter().position(|s| !s) < m.iter().enumerate().filter(|(_, s)| **s).nth(1).map(|(i, _)| i);
+        let merges: Vec<Vec<bool>> = (0u32..32).filter(|m| m.count_ones() == 3).map(|m| (0..5).map(|b| m & (1 << b) != 0).collect()).filter(possible).collect();
+        assert_eq!(merges.len(), 7);
+        for merge in &merges {
+            let (mut s, mut a) = (stream().into_iter(), vec![Ev::Card, Ev::Allowed].into_iter());
+            let mut r = Reducer::default();
+            for &from_stream in merge {
+                match if from_stream { s.next() } else { a.next() }.unwrap() {
+                    Ev::Line(l) => {
+                        feed(&mut r, &[&l]);
+                    }
+                    Ev::Card => {
+                        r.add_approval("a1", name, &one, &input, Card::default(), None);
+                    }
+                    Ev::Allowed => {
+                        r.mark_allowed(&two, name, &input, used.clone());
+                    }
+                }
+            }
+            let row = |id: &str| r.items.iter().find(|i| i.kind == ItemKind::Tool && i.tool_use_id.as_deref() == Some(id)).unwrap();
+            assert!(row("t1").permission.is_none(), "{merge:?}");
+            assert_eq!(row("t2").permission.as_ref(), Some(&used), "{merge:?}");
+            let card = r.items.iter().find(|i| i.kind == ItemKind::Approval).unwrap();
+            assert_eq!(card.tool_use_id.as_deref(), Some("t1"), "{merge:?}");
+        }
+        // A permission the agent named the call of waits for that row, not the running one.
+        let mut r = Reducer::default();
+        feed(&mut r, &[&snapshot("t1")]);
+        r.mark_allowed(&Call::Use("t2".into()), name, &input, used.clone());
+        assert!(r.items[0].permission.is_none());
+        feed(&mut r, &[&snapshot("t2")]);
+        assert_eq!(r.items[1].permission.as_ref(), Some(&used));
+        // A call whose own approval request was refused never reaches the server: the request of
+        // the next identical call is not about it, though its result is not read yet.
+        let mut r = Reducer::default();
+        feed(&mut r, &[&snapshot("t1")]);
+        r.add_approval("a1", name, &Call::Use("t1".into()), &input, Card::default(), None);
+        r.resolve_approval("a1", "denied", None);
+        feed(&mut r, &[&snapshot("t2")]);
+        r.mark_allowed(&Call::Request(9), name, &input, used.clone());
+        let row = |id: &str| r.items.iter().find(|i| i.kind == ItemKind::Tool && i.tool_use_id.as_deref() == Some(id)).unwrap().permission.clone();
+        assert_eq!((row("t1"), row("t2")), (None, Some(used)));
+    }
+
+    /// A refusal is shown after the row of its call, whichever reached AMark first, also when
+    /// the stream is behind by more than one call.
+    #[test]
+    fn a_refusal_follows_its_row_in_either_order() {
+        let input = serde_json::json!({"file_path": "/w/plan.md"});
+        let call = |id: &str, file: &str| format!(r#"{{"type":"assistant","message":{{"id":"m{id}","content":[{{"type":"tool_use","id":"{id}","name":"Edit","input":{{"file_path":"/w/{file}"}}}}]}}}}"#);
+        let refused = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"protected","is_error":true}]}}"#;
+        for stream_first in [true, false] {
+            let mut r = Reducer::default();
+            if stream_first {
+                feed(&mut r, &[&call("s", "notes.md"), &call("t", "plan.md")]);
+            }
+            r.add_blocked("Edit", &Call::Use("t".into()), &input, "protected");
+            feed(&mut r, &[&call("s", "notes.md"), &call("t", "plan.md"), refused]);
+            let shown: Vec<(ItemKind, Option<&str>)> = r.items.iter().map(|i| (i.kind, i.tool_use_id.as_deref())).collect();
+            assert_eq!(shown, [(ItemKind::Tool, Some("s")), (ItemKind::Tool, Some("t")), (ItemKind::Approval, Some("t"))], "stream first: {stream_first}");
+            assert_eq!((r.items[1].status.as_deref(), r.items[2].status.as_deref()), (Some("error"), Some("blocked")));
+        }
+        // The agent never reported the call: the refusal is still shown, when the turn ends.
+        let mut r = Reducer::default();
+        r.add_blocked("Edit", &Call::Use("t".into()), &input, "protected");
+        assert!(r.items.is_empty());
+        r.finish_turn(false);
+        assert_eq!((r.items[0].status.as_deref(), r.items[0].tool_use_id.as_deref()), (Some("blocked"), Some("t")));
     }
 
     #[test]
     fn reload_settles_what_the_old_process_left_open() {
         let mut r = Reducer::default();
         feed(&mut r, &[START_TEXT, DELTA_A, r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#]);
-        r.add_approval("ap1", "Bash", Some("t"), &serde_json::json!({}), Card::default(), None);
+        r.add_approval("ap1", "Bash", &Call::Use("t".into()), &serde_json::json!({}), Card::default(), None);
         let r2 = Reducer::new(r.items.clone());
         assert!(r2.items.iter().all(|i| !i.streaming));
         assert_eq!(r2.items.iter().find(|i| i.kind == ItemKind::Tool).unwrap().status.as_deref(), Some("interrupted"));
@@ -708,10 +892,12 @@ mod tests {
     #[test]
     fn blocked_cards_are_not_pending() {
         let mut r = Reducer::default();
-        r.add_blocked("Write", Some("t"), &serde_json::json!({"file_path":"CLAUDE.md"}), "protected");
+        feed(&mut r, &[r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Write","input":{"file_path":"CLAUDE.md"}}]}}"#]);
+        r.add_blocked("Write", &Call::Use("t".into()), &serde_json::json!({"file_path":"CLAUDE.md"}), "protected");
         assert!(r.cancel_pending_approvals().is_empty());
-        assert_eq!(r.items[0].status.as_deref(), Some("blocked"));
-        assert!(r.items[0].approval_id.is_none());
+        let card = r.items.iter().find(|i| i.kind == ItemKind::Approval).unwrap();
+        assert_eq!(card.status.as_deref(), Some("blocked"));
+        assert!(card.approval_id.is_none());
     }
 
     #[test]

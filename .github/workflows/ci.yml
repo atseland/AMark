@@ -69,3 +69,6 @@ jobs:
       - name: Test
         run: cargo test
         working-directory: src-tauri
+        env:
+          # Shared runners can be slow; give each parity-suite turn more time than the local 30 s.
+          AMARK_PARITY_TURN_SECS: "120"
